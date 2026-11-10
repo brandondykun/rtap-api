@@ -1,0 +1,25 @@
+---
+description: High-level overview of the API repo — always on.
+alwaysApply: true
+---
+
+# Repository overview
+
+Django REST Framework backend for the rtap map app (`../map/`). Python 3.13 with uv, Postgres
+(DigitalOcean managed in production, docker compose locally), deployed as a Docker image to
+DigitalOcean App Platform (`.do/app.yaml`).
+
+Later work this repo must leave room for (see
+`../map/docs/superpowers/specs/2026-10-31-powersync-local-db-design.md`, "Later: turning on sync"):
+a self-hosted PowerSync service streaming from this Postgres, DRF write endpoints receiving the
+app's upload queue, JWT auth issued by Django, sync rules per mission member, push notifications,
+and live location over Django Channels.
+
+## Conventions
+
+- One app per domain; `config/` holds settings and root URLs only.
+- Every endpoint is versioned under `/api/v1/` and has an accurate OpenAPI schema.
+- Skills: `django-apps` (apps, models, serializers, views, URLs), `api-contract` (OpenAPI schema
+  and the types `map/` generates from it), `migrations` (schema changes and deploy safety),
+  `testing` (pytest), `deployment` (Docker, compose, App Platform, env vars),
+  `commits` (commit messages).

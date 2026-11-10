@@ -1,0 +1,39 @@
+This is the Django REST Framework backend for rtap, the offline-first tactical map app in `../map/`. The app works fully offline today; this API adds accounts, sharing and sync later (subscription only for sharing). Keep the API small, explicit and schema-accurate.
+
+## Django and DRF change — check the installed version
+
+Read versions from `uv.lock` (Django 6.x, DRF 3.18, drf-spectacular 0.30 at setup). Before using an API you are not sure of, check the docs for that version (`https://docs.djangoproject.com/en/<major.minor>/`, `https://www.django-rest-framework.org/`, `https://drf-spectacular.readthedocs.io/`). Never use removed APIs from older Django releases.
+
+## Commands
+
+Dependencies are managed with **uv**. Never use `pip install`.
+
+```bash
+uv add <pkg>                 # runtime dependency (uv add --dev <pkg> for dev-only)
+uv run pytest                # tests
+uv run ruff check --fix .    # lint
+uv run ruff format .         # format
+uv run python manage.py check
+docker compose up --build    # app + Postgres 17 on http://localhost:8080
+docker compose exec web python manage.py <command>
+```
+
+Run `uv run ruff check .`, `uv run ruff format --check .`, `uv run python manage.py makemigrations --check --dry-run` and `uv run pytest` before declaring any task done.
+
+Locally, run Django commands against Postgres through `docker compose exec web ...`. Bare `uv run python manage.py ...` without `DATABASE_URL` uses SQLite, which is fine for tests and checks but is not the real database.
+
+## Layout
+
+- `config/` — settings, root URLs, WSGI/ASGI. Every setting that differs between environments comes from an env var.
+- `core/` — shared pieces (health check, base models and permissions as they appear).
+- One Django app per domain (`missions/`, `accounts/`, ...), each owning its models, serializers, views, urls, admin and `tests/`.
+- Endpoints live under `/api/v1/`. Also: `/api/v1/health/`, `/api/schema/`, `/api/docs/`, `/admin/`.
+
+## Rules
+
+- **This repo owns the API contract.** Serializers → OpenAPI schema (drf-spectacular) → generated TypeScript types in `map/`. Every endpoint must produce an accurate schema. A contract change lands here first, then in `map/` as a separate commit.
+- **Secure by default.** The default permission is `IsAuthenticated`; open an endpoint only with an explicit `AllowAny`, and scope every query to what the requesting user may see.
+- **Client-generated UUIDs.** Shared records (missions, map items) are created offline on the device with UUIDv4 ids, and the server accepts those ids as-is. Use UUID primary keys for anything the app creates.
+- **Migrations are additive first.** They run as a pre-deploy job while the old code is still serving (see the `migrations` skill).
+- **Config changes touch every place.** A new env var goes in `config/settings.py`, `.env.example`, `docker-compose.yml` and `.do/app.yaml` together.
+- Cross-repo plans live in `../docs/`; backend-only plans live in `docs/` here.

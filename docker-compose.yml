@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: rtap
+      POSTGRES_PASSWORD: rtap
+      POSTGRES_DB: rtap
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rtap"]
+      interval: 2s
+      retries: 15
+
+  web:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8080"
+    environment:
+      DJANGO_DEBUG: "true"
+      DJANGO_SECRET_KEY: dev-insecure-secret-key
+      DJANGO_ALLOWED_HOSTS: "*"
+      DATABASE_URL: postgres://rtap:rtap@db:5432/rtap
+    ports:
+      - "8080:8080"
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

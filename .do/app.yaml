@@ -1,0 +1,51 @@
+# DigitalOcean App Platform spec. Create/update with:
+#   doctl apps create --spec .do/app.yaml
+#   doctl apps update <app-id> --spec .do/app.yaml
+# Fill in the GitHub repo and set DJANGO_SECRET_KEY as an encrypted secret in the console.
+name: rtap-api
+region: nyc
+services:
+  - name: web
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: OWNER/rtap-api
+      branch: main
+      deploy_on_push: true
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    health_check:
+      http_path: /api/v1/health/
+    envs:
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ${APP_DOMAIN}
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: ${APP_URL}
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+jobs:
+  - name: migrate
+    kind: PRE_DEPLOY
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: OWNER/rtap-api
+      branch: main
+    run_command: python manage.py migrate --noinput
+    envs:
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+databases:
+  - name: db
+    engine: PG
+    production: true
+    cluster_name: CHANGE-ME
