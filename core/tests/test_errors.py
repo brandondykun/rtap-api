@@ -93,3 +93,49 @@ def test_django_permission_denied_maps_to_permission_denied():
     resp = handler(DjangoPermissionDenied())
     assert resp.status_code == 403
     assert resp.data["code"] == "permission_denied"
+
+
+STABLE_CODES = {
+    "invalid",
+    "invalid_credentials",
+    "token_invalid",
+    "session_revoked",
+    "not_authenticated",
+    "email_not_confirmed",
+    "account_pending_deletion",
+    "account_disabled",
+    "invalid_code",
+    "code_expired",
+    "too_many_attempts",
+    "email_taken",
+    "already_confirmed",
+    "not_pending_deletion",
+    "not_found",
+    "throttled",
+}
+
+
+def openapi_schema():
+    from drf_spectacular.generators import SchemaGenerator
+
+    return SchemaGenerator().get_schema(request=None, public=True)
+
+
+def test_schema_error_component_lists_codes(db):
+    components = openapi_schema()["components"]["schemas"]
+    error = components["Error"]
+    assert set(error["required"]) == {"code", "detail"}
+    code_ref = error["properties"]["code"]["$ref"].rsplit("/", 1)[-1]
+    codes = set(components[code_ref]["enum"])
+    assert codes >= STABLE_CODES
+    assert codes >= {"permission_denied", "method_not_allowed", "parse_error"}
+
+
+def test_schema_error_data_is_typed(db):
+    components = openapi_schema()["components"]["schemas"]
+    data_ref = components["Error"]["properties"]["data"]["$ref"].rsplit("/", 1)[-1]
+    data = components[data_ref]
+    due, retry = data["properties"]["deletion_due_at"], data["properties"]["retry_after"]
+    assert (due["type"], due["format"]) == ("string", "date-time")
+    assert retry["type"] == "integer"
+    assert "required" not in data
