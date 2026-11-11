@@ -55,7 +55,12 @@ def signing_key() -> tuple[str, rsa.RSAPrivateKey]:
 def verification_keys() -> dict[str, rsa.RSAPublicKey]:
     kid, private_key = signing_key()
     found = {kid: private_key.public_key()}
-    if settings.JWT_PREVIOUS_PUBLIC_KEY and settings.JWT_PREVIOUS_KEY_ID:
+    if bool(settings.JWT_PREVIOUS_PUBLIC_KEY) != bool(settings.JWT_PREVIOUS_KEY_ID):
+        # Half a key change would silently stop old tokens verifying; fail loudly instead.
+        raise ImproperlyConfigured(
+            "Set both JWT_PREVIOUS_PUBLIC_KEY and JWT_PREVIOUS_KEY_ID, or neither."
+        )
+    if settings.JWT_PREVIOUS_PUBLIC_KEY:
         found.setdefault(
             settings.JWT_PREVIOUS_KEY_ID, _load_public(settings.JWT_PREVIOUS_PUBLIC_KEY)
         )

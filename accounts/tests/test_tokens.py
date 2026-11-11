@@ -4,6 +4,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
 from accounts import keys
@@ -288,3 +289,13 @@ def test_audience_is_checked_per_token_type(user):
     refresh_as_access = _resign(pair.refresh, typ="access")
     assert_error("token_invalid", decode, access_as_refresh, "refresh")
     assert_error("token_invalid", decode, refresh_as_access, "access")
+
+
+@pytest.mark.parametrize(
+    "public_key, key_id", [(new_key()[1], ""), ("", "rtap-0")], ids=["no-kid", "no-key"]
+)
+def test_half_configured_previous_key_is_an_error(settings, public_key, key_id):
+    settings.JWT_PREVIOUS_PUBLIC_KEY = public_key
+    settings.JWT_PREVIOUS_KEY_ID = key_id
+    with pytest.raises(ImproperlyConfigured, match="JWT_PREVIOUS_PUBLIC_KEY"):
+        keys.verification_keys()
