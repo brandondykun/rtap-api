@@ -258,3 +258,33 @@ def test_revoke_all_except(user):
     other.refresh_from_db()
     assert keep.is_live and not other.is_live
     assert other.revoke_reason == "password_change"
+
+
+def test_refresh_token_has_its_own_audience(user):
+    pair = start_session(user)
+    claims = jwt.decode(pair.refresh, options={"verify_signature": False})
+    assert claims["aud"] == "rtap-api/refresh"
+    assert decode(pair.refresh, "refresh")["sid"] == str(pair.session.id)
+
+
+def test_jwks_verifier_rejects_refresh_token(user):
+    """A service that trusts the JWKS for access tokens (e.g. PowerSync) can't accept a refresh."""
+    pair = start_session(user)
+    (jwk,) = keys.jwks()["keys"]
+    with pytest.raises(jwt.InvalidAudienceError):
+        jwt.decode(pair.refresh, jwt.PyJWK(jwk), algorithms=["RS256"], audience="rtap")
+
+
+def _resign(token, **changes):
+    claims = {**jwt.decode(token, options={"verify_signature": False}), **changes}
+    kid, key = keys.signing_key()
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": kid})
+
+
+def test_audience_is_checked_per_token_type(user):
+    pair = start_session(user)
+    # Correctly signed, typ swapped: only the audience tells them apart.
+    access_as_refresh = _resign(pair.access, typ="refresh", gen=pair.session.generation)
+    refresh_as_access = _resign(pair.refresh, typ="access")
+    assert_error("token_invalid", decode, access_as_refresh, "refresh")
+    assert_error("token_invalid", decode, refresh_as_access, "access")

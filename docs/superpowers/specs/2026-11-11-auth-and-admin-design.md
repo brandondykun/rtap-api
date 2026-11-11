@@ -161,6 +161,7 @@ The user asked for a middleware. This uses a **DRF authentication class** instea
   - `iss`, `iat`, `exp` and `jti`;
   - `sid`: the session ID;
   - `email_confirmed`: a boolean.
+- **Refresh tokens** use their own `aud` (`<JWT_ISSUER>/refresh`), so a service that trusts the JWKS for access tokens (PowerSync) can never accept a refresh token.
 - Locally, a key is generated if none is set. Production refuses to start without one, as it does today for `DJANGO_SECRET_KEY`.
 
 ### Sessions

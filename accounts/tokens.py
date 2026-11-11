@@ -36,11 +36,17 @@ def session_revoked() -> ApiError:
     return ApiError("session_revoked", "This session has ended. Sign in again.", 401)
 
 
+def audience(typ: Literal["access", "refresh"]) -> str:
+    """Access tokens carry JWT_AUDIENCE, which other JWKS-based verifiers (PowerSync) accept.
+    Refresh tokens get an audience only this API uses, so no such verifier accepts one."""
+    return settings.JWT_AUDIENCE if typ == "access" else f"{settings.JWT_ISSUER}/refresh"
+
+
 def _encode(claims: dict, issued_at: datetime, expires_at: datetime) -> str:
     kid, key = keys.signing_key()
     payload = {
         **claims,
-        "aud": settings.JWT_AUDIENCE,
+        "aud": audience(claims["typ"]),
         "iss": settings.JWT_ISSUER,
         "iat": issued_at,
         "exp": expires_at,
@@ -73,12 +79,12 @@ def encode_refresh(session: "Session") -> tuple[str, datetime]:
     return _encode(claims, now, expires_at), expires_at
 
 
-def _verify(token: str, key, verify_exp: bool = True) -> dict:
+def _verify(token: str, key, typ: str, verify_exp: bool = True) -> dict:
     return jwt.decode(
         token,
         key,
         algorithms=["RS256"],
-        audience=settings.JWT_AUDIENCE,
+        audience=audience(typ),
         issuer=settings.JWT_ISSUER,
         options={"require": REQUIRED_CLAIMS, "verify_exp": verify_exp},
     )
@@ -93,9 +99,9 @@ def decode(token: str, typ: Literal["access", "refresh"]) -> dict:
         if key is None:
             raise token_invalid()
         try:
-            claims = _verify(token, key)
+            claims = _verify(token, key, typ)
         except jwt.ExpiredSignatureError:
-            if typ == "refresh" and _verify(token, key, verify_exp=False).get("typ") == typ:
+            if typ == "refresh" and _verify(token, key, typ, verify_exp=False).get("typ") == typ:
                 raise session_revoked() from None
             raise
     except jwt.PyJWTError:
