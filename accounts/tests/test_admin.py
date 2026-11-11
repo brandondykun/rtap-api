@@ -3,6 +3,7 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.admin.models import CHANGE, DELETION, LogEntry
+from django.contrib.messages import get_messages
 from django.core import mail
 from django.test import Client
 from django.urls import clear_url_caches, resolve, reverse
@@ -12,6 +13,7 @@ from accounts import lifecycle
 from accounts.codes import issue_code
 from accounts.models import EmailCode, RetiredPublicId, Session, User
 from accounts.sessions import start_session
+from accounts.tests.test_email_failures import use_failing_mail
 from conftest import PASSWORD
 
 ADMIN_EMAIL = "admin@example.com"
@@ -185,6 +187,17 @@ def test_send_password_reset(admin_client, user):
     assert "Reset" in mail.outbox[0].subject
     assert EmailCode.objects.filter(user=user, purpose="reset_password").exists()
     assert logged(user, "password reset")
+
+
+@pytest.mark.parametrize("action", ["send_password_reset", "resend_confirmation"])
+def test_email_action_reports_send_failure(admin_client, unconfirmed_user, settings, action):
+    use_failing_mail(settings)
+    resp = run_detail_action(admin_client, action, unconfirmed_user)
+    assert resp.status_code == 302
+    texts = [str(m) for m in get_messages(resp.wsgi_request)]
+    assert any(t.startswith("Could not send") for t in texts)
+    assert not any(t.startswith("Sent") for t in texts)
+    assert not logged(unconfirmed_user, "Sent")
 
 
 def test_end_all_sessions(admin_client, user):

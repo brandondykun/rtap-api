@@ -367,6 +367,12 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         self.message_user(request, f"{message}: {user.email}", messages.SUCCESS)
         return redirect_after_action(request, reverse("admin:accounts_user_change", args=[user.pk]))
 
+    def _send_failed(self, request, user):
+        self.message_user(
+            request, f"Could not send the email to {user.email}. Check the logs.", messages.ERROR
+        )
+        return redirect_after_action(request, reverse("admin:accounts_user_change", args=[user.pk]))
+
     def _bulk(self, request, queryset, apply, message, skip_self=False):
         done = 0
         for user in queryset:
@@ -441,7 +447,9 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
     def resend_confirmation(self, request, form, object_id):
         user = self._target(request, object_id)
         # Admin intent: skip codes.can_send's cooldown and hourly cap on purpose.
-        emails.send_confirm_email(user, codes.issue_code(user, EmailCode.Purpose.CONFIRM_EMAIL))
+        code = codes.issue_code(user, EmailCode.Purpose.CONFIRM_EMAIL)
+        if not emails.send_confirm_email(user, code):
+            return self._send_failed(request, user)
         return self._done(request, user, "Sent a new confirmation code")
 
     @action(
@@ -458,7 +466,9 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
     def send_password_reset(self, request, form, object_id):
         user = self._target(request, object_id)
         # Admin intent: skip codes.can_send's cooldown and hourly cap on purpose.
-        emails.send_reset_password(user, codes.issue_code(user, EmailCode.Purpose.RESET_PASSWORD))
+        code = codes.issue_code(user, EmailCode.Purpose.RESET_PASSWORD)
+        if not emails.send_reset_password(user, code):
+            return self._send_failed(request, user)
         return self._done(request, user, "Sent a password reset code")
 
     @action(
