@@ -1,0 +1,40 @@
+{% extends "admin/base.html" %}
+
+{% load i18n unfold %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_("Django site admin") }}{% endblock %}
+
+{% block branding %}
+    {% include "unfold/helpers/site_branding.html" %}
+{% endblock %}
+
+{% block content %}
+    <div class="flex flex-col gap-8">
+        <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {% for card in cards %}
+                {% component "unfold/components/card.html" with href=card.href size="md" icon=card.icon %}
+                    {% component "unfold/components/text.html" %}{{ card.title }}{% endcomponent %}
+                    {% component "unfold/components/title.html" %}{{ card.value }}{% endcomponent %}
+                {% endcomponent %}
+            {% endfor %}
+        </div>
+
+        <div class="flex flex-col gap-8 lg:flex-row">
+            <div class="flex flex-col grow lg:w-1/2">
+                {% capture as all_users_link silent %}
+                    {% component "unfold/components/link.html" with href=users_url icon="arrow_forward" %}All users{% endcomponent %}
+                {% endcapture %}
+
+                {% component "unfold/components/card.html" with title="Recent sign-ups" title_icon="person_add" footer=all_users_link %}
+                    {% component "unfold/components/table.html" with table=recent_table card_included=1 striped=1 %}{% endcomponent %}
+                {% endcomponent %}
+            </div>
+
+            <div class="flex flex-col grow lg:w-1/2">
+                {% component "unfold/components/card.html" with title="Scheduled for deletion" title_icon="auto_delete" description="Purged automatically on the date shown. Restore from the user page." %}
+                    {% component "unfold/components/table.html" with table=pending_table card_included=1 striped=1 %}{% endcomponent %}
+                {% endcomponent %}
+            </div>
+        </div>
+    </div>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "admin/base_site.html" %}
+{% load i18n unfold %}
+
+{% block bodyclass %}{{ block.super }} app-{{ opts.app_label }} model-{{ opts.model_name }} delete-confirmation{% endblock %}
+
+{% block content %}
+    <div class="border border-base-200 rounded-default shadow-xs max-w-2xl dark:border-base-800">
+        <div class="p-4 flex flex-col gap-2">
+            <p class="font-semibold text-font-important-light dark:text-font-important-dark">
+                Delete {{ object.email }} ({{ object.public_id }}) now?
+            </p>
+            <p class="leading-relaxed">
+                This skips the deletion window and cannot be undone. The account, its
+                {{ live_sessions }} live session{{ live_sessions|pluralize }} and its email codes are
+                deleted, and the public ID {{ object.public_id }} is retired so it is never handed out again.
+            </p>
+            {% if object.pending_deletion %}
+                <p class="leading-relaxed">
+                    The user asked for deletion on {{ object.deletion_requested_at }}; it was due on {{ object.deletion_due_at }}.
+                </p>
+            {% endif %}
+        </div>
+
+        <form method="post" class="border-base-200 border-t px-4 py-3 flex flex-row gap-2 items-center dark:border-base-800">
+            {% csrf_token %}
+            <input type="hidden" name="confirm" value="yes">
+
+            {% component "unfold/components/button.html" with submit=1 variant="danger" %}
+                Yes, delete now
+            {% endcomponent %}
+
+            {% component "unfold/components/button.html" with href=change_url variant="default" %}
+                Cancel
+            {% endcomponent %}
+        </form>
+    </div>
+{% endblock %}

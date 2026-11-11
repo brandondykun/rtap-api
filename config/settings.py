@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import dj_database_url
+from django.urls import reverse_lazy
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -32,6 +33,9 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
 INSTALLED_APPS = [
+    # unfold must come before django.contrib.admin so its templates win.
+    "unfold",
+    "unfold.contrib.filters",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -62,7 +66,7 @@ ROOT_URLCONF = "config.urls"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
+        "DIRS": [BASE_DIR / "templates"],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -197,6 +201,74 @@ REST_FRAMEWORK = {
         "auth_code": "10/min",
         "auth_refresh": "60/min",
         "user_lookup": "30/min",
+    },
+}
+
+# Admin (django-unfold). The path is configurable so production can use a less obvious one.
+DJANGO_ADMIN_PATH = os.environ.get("DJANGO_ADMIN_PATH", "admin/")
+
+UNFOLD = {
+    "SITE_TITLE": "rtap admin",
+    "SITE_HEADER": "rtap",
+    "SITE_SYMBOL": "map",
+    "SITE_URL": "/api/docs/",
+    "DASHBOARD_CALLBACK": "accounts.admin_dashboard.dashboard_callback",
+    "SHOW_VIEW_ON_SITE": False,
+    "COMMAND": {"search_models": True},
+    "SIDEBAR": {
+        "show_search": True,
+        "show_all_applications": True,
+        "navigation": [
+            {
+                "items": [
+                    {
+                        "title": "Dashboard",
+                        "icon": "dashboard",
+                        "link": reverse_lazy("admin:index"),
+                    },
+                ],
+            },
+            {
+                "title": "Accounts",
+                "items": [
+                    {
+                        "title": "Users",
+                        "icon": "person",
+                        "link": reverse_lazy("admin:accounts_user_changelist"),
+                    },
+                    {
+                        "title": "Sessions",
+                        "icon": "devices",
+                        "link": reverse_lazy("admin:accounts_session_changelist"),
+                    },
+                    {
+                        "title": "Email codes",
+                        "icon": "pin",
+                        "link": reverse_lazy("admin:accounts_emailcode_changelist"),
+                    },
+                    {
+                        "title": "Retired IDs",
+                        "icon": "badge",
+                        "link": reverse_lazy("admin:accounts_retiredpublicid_changelist"),
+                    },
+                ],
+            },
+            {
+                "title": "System",
+                "items": [
+                    {
+                        "title": "Groups",
+                        "icon": "group",
+                        "link": reverse_lazy("admin:auth_group_changelist"),
+                    },
+                    {
+                        "title": "Change history",
+                        "icon": "history",
+                        "link": reverse_lazy("admin:admin_logentry_changelist"),
+                    },
+                ],
+            },
+        ],
     },
 }
 
