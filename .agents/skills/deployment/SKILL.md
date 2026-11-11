@@ -10,7 +10,8 @@ description: Use whenever you touch the Dockerfile, docker-compose.yml, .do/app.
 `docker compose up --build` runs Postgres 17 (`db`, host port 5432, user/password/db `rtap`) and
 the app (`web`, http://localhost:8080) with Django's dev server. The repo is mounted at `/app`, so
 code changes reload without a rebuild; rebuild after changing dependencies.
-`docker compose down -v` also wipes the database.
+`docker compose down -v` also wipes the database. Locally there is no `JWT_PRIVATE_KEY`: a dev key is
+generated in `.jwt-dev-key.pem` and emails print to the `web` log.
 
 ## Image
 
@@ -24,6 +25,12 @@ compose, App Platform's web service and the migrate job.
 - `web` service builds from the `Dockerfile`, health check `/api/v1/health/` (checks the database).
 - `migrate` PRE_DEPLOY job runs `python manage.py migrate --noinput` before each release; a failed
   migration stops the deploy (see `migrations` skill).
+- `migrate` also runs `createcachetable` (throttle counters use the database cache). Settings raise
+  at import without `JWT_PRIVATE_KEY` (unless `JWT_ALLOW_DEV_KEY` is on), so every job needs it.
+- `purge-deleted-accounts` is a `kind: SCHEDULED` job (daily cron, UTC) running
+  `python manage.py purge_deleted_accounts`; it needs `DJANGO_SECRET_KEY`, `DATABASE_URL`,
+  `JWT_PRIVATE_KEY`.
+- `DRF_NUM_PROXIES` is 1 on App Platform, 0 locally.
 - `DATABASE_URL` comes from the attached managed database (`${db.DATABASE_URL}`).
 - `DJANGO_SECRET_KEY` is an encrypted secret set in the console, never in the spec or the repo.
 - App Platform terminates TLS and redirects HTTP. Do not enable `SECURE_SSL_REDIRECT`; it breaks the
@@ -34,7 +41,11 @@ compose, App Platform's web service and the migrate job.
 
 Current: `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`,
 `DJANGO_CSRF_TRUSTED_ORIGINS`, `DATABASE_URL`, `DJANGO_LOG_LEVEL`, `PORT`, `WEB_CONCURRENCY`,
-`DRF_NUM_PROXIES`.
+`DRF_NUM_PROXIES`, `JWT_PRIVATE_KEY`, `JWT_KEY_ID`, `JWT_PREVIOUS_PUBLIC_KEY`, `JWT_PREVIOUS_KEY_ID`,
+`JWT_AUDIENCE`, `JWT_ISSUER`, `JWT_ALLOW_DEV_KEY`, `AUTH_ACCESS_TOKEN_MINUTES`,
+`AUTH_REFRESH_INACTIVITY_DAYS`, `AUTH_REFRESH_GRACE_SECONDS`, `ACCOUNT_DELETION_DAYS`,
+`EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `EMAIL_HOST_USER`,
+`EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`, `CACHE_URL`, `DJANGO_ADMIN_PATH`.
 
 Adding one means updating, in the same commit:
 

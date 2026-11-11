@@ -1,7 +1,9 @@
 # DigitalOcean App Platform spec. Create/update with:
 #   doctl apps create --spec .do/app.yaml
 #   doctl apps update <app-id> --spec .do/app.yaml
-# Fill in the GitHub repo and set DJANGO_SECRET_KEY as an encrypted secret in the console.
+# Fill in the GitHub repo and set the SECRET envs (DJANGO_SECRET_KEY, JWT_PRIVATE_KEY,
+# EMAIL_HOST_PASSWORD) as encrypted values in the console; JWT_PRIVATE_KEY on web, migrate and
+# purge-deleted-accounts.
 name: rtap-api
 region: nyc
 services:
@@ -31,6 +33,41 @@ services:
         value: ${db.DATABASE_URL}
       - key: DRF_NUM_PROXIES
         value: "1"
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+      - key: JWT_KEY_ID
+        value: rtap-1
+      # During a key change, publish the old public key so its tokens keep verifying:
+      # - key: JWT_PREVIOUS_PUBLIC_KEY
+      #   value: "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+      # - key: JWT_PREVIOUS_KEY_ID
+      #   value: rtap-0
+      - key: JWT_AUDIENCE
+        value: rtap
+      - key: JWT_ISSUER
+        value: rtap-api
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+      # Lifetimes use the defaults: AUTH_ACCESS_TOKEN_MINUTES=15, AUTH_REFRESH_INACTIVITY_DAYS=180,
+      # AUTH_REFRESH_GRACE_SECONDS=30, ACCOUNT_DELETION_DAYS=30.
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST
+        value: smtp.gmail.com
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USE_TLS
+        value: "true"
+      - key: EMAIL_HOST_USER
+        value: CHANGE-ME@example.com
+      - key: EMAIL_HOST_PASSWORD
+        type: SECRET
+      - key: DEFAULT_FROM_EMAIL
+        value: rtap <no-reply@example.com>
+      # CACHE_URL is unset: throttling uses the database cache table (createcachetable).
+      # Change this to a less obvious path (keep the trailing slash).
+      - key: DJANGO_ADMIN_PATH
+        value: admin/
 jobs:
   - name: migrate
     kind: PRE_DEPLOY
@@ -39,13 +76,42 @@ jobs:
     github:
       repo: OWNER/rtap-api
       branch: main
-    run_command: python manage.py migrate --noinput
+    run_command: sh -c "python manage.py migrate --noinput && python manage.py createcachetable"
     envs:
       - key: DJANGO_SECRET_KEY
         type: SECRET
         scope: RUN_AND_BUILD_TIME
       - key: DATABASE_URL
         value: ${db.DATABASE_URL}
+      # Settings refuse to load without a signing key, so every job needs it.
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+  # Daily: permanently delete accounts whose deletion window has passed.
+  - name: purge-deleted-accounts
+    kind: SCHEDULED
+    schedule:
+      cron: "17 3 * * *"
+      time_zone: UTC
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: OWNER/rtap-api
+      branch: main
+    run_command: python manage.py purge_deleted_accounts
+    envs:
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+      - key: ACCOUNT_DELETION_DAYS
+        value: "30"
 databases:
   - name: db
     engine: PG

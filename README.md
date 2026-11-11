@@ -18,4 +18,65 @@ Visit http://localhost:8080/api/v1/health/ and http://localhost:8080/api/docs/.
 
 1. Push this repo to GitHub and set `github.repo` in `.do/app.yaml`.
 2. Set `databases[0].cluster_name` to your managed Postgres cluster.
-3. `doctl apps create --spec .do/app.yaml`, then set `DJANGO_SECRET_KEY` as an encrypted env var.
+3. `doctl apps create --spec .do/app.yaml`, then set the encrypted env vars `DJANGO_SECRET_KEY`,
+   `JWT_PRIVATE_KEY` (on `web`, `migrate` and `purge-deleted-accounts`) and `EMAIL_HOST_PASSWORD`.
+4. Set `DJANGO_ADMIN_PATH` to a less obvious path and `EMAIL_HOST_USER` / `DEFAULT_FROM_EMAIL`.
+
+`DRF_NUM_PROXIES` is `1` on App Platform (trust the one proxy-appended `X-Forwarded-For` entry for
+throttling) and `0` locally. Do not set it higher than the number of proxies in front of the app.
+
+## Accounts and auth setup
+
+### Local
+
+`docker compose up --build` runs migrations and `createcachetable`, signs tokens with a generated dev
+key in `.jwt-dev-key.pem` (git-ignored, written into the bind-mounted repo as the container's
+non-root user; on Linux hosts make the repo directory writable by uid 1000, or set
+`JWT_PRIVATE_KEY`), and prints emails (confirmation and reset codes) to `docker compose logs web`.
+
+### Signing key (production)
+
+```sh
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt.pem
+# one-line value for JWT_PRIVATE_KEY:
+awk 'NF {sub(/\r/, ""); printf "%s\\n", $0}' jwt.pem
+```
+
+Store it as the `JWT_PRIVATE_KEY` SECRET. Delete `jwt.pem` once it is stored.
+
+Rotating the key (current becomes previous):
+
+1. Extract the current public key: `openssl pkey -in old.pem -pubout`, and note the current `JWT_KEY_ID`.
+2. Generate a new private key. Set `JWT_PRIVATE_KEY` to it and `JWT_KEY_ID` to a new id (`rtap-2`).
+3. Set `JWT_PREVIOUS_PUBLIC_KEY` (the old public key, `\n` for newlines) and `JWT_PREVIOUS_KEY_ID` (the old id).
+4. Deploy. Tokens signed by the old key keep verifying; new ones use the new key.
+5. After the longest-lived token signed by the old key has expired (access tokens: 15 minutes,
+   refresh tokens: 180 days of inactivity), remove the two `JWT_PREVIOUS_*` vars.
+
+### Email (Google Workspace)
+
+Turn on 2-Step Verification for the sending account, create an app password
+(https://myaccount.google.com/apppasswords), and set `EMAIL_HOST_USER` to the account,
+`EMAIL_HOST_PASSWORD` to the app password (SECRET) and `DEFAULT_FROM_EMAIL` to the sender. Host,
+port and TLS default to `smtp.gmail.com`, `587` and on.
+
+### First superuser
+
+```sh
+docker compose exec web python manage.py createsuperuser   # local
+# production: run from the App Platform console of the web component
+python manage.py createsuperuser
+```
+
+The admin is at `/<DJANGO_ADMIN_PATH>` (default `/admin/`).
+
+### Purging deleted accounts
+
+Accounts requested for deletion are removed for good after `ACCOUNT_DELETION_DAYS` (30). On App
+Platform the `purge-deleted-accounts` scheduled job (`kind: SCHEDULED`, daily 03:17 UTC; see
+https://docs.digitalocean.com/products/app-platform/reference/app-spec/) runs
+`python manage.py purge_deleted_accounts`. Locally, run it by hand:
+
+```sh
+docker compose exec web python manage.py purge_deleted_accounts
+```

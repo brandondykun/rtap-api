@@ -25,15 +25,17 @@ Locally, run Django commands against Postgres through `docker compose exec web .
 ## Layout
 
 - `config/` — settings, root URLs, WSGI/ASGI. Every setting that differs between environments comes from an env var.
+- `accounts/` — users (email + public ID), RS256 JWT auth with refresh sessions, email codes, account deletion, lookup, and the unfold admin hub.
 - `core/` — shared pieces (health check, base models and permissions as they appear).
 - One Django app per domain (`missions/`, `accounts/`, ...), each owning its models, serializers, views, urls, admin and `tests/`.
-- Endpoints live under `/api/v1/`. Also: `/api/v1/health/`, `/api/schema/`, `/api/docs/`, `/admin/`.
+- Endpoints live under `/api/v1/`. Also: `/api/v1/health/`, `/api/schema/`, `/api/docs/`, and the admin at `/admin/` by default (the path comes from `DJANGO_ADMIN_PATH`, so production uses a different one).
 
 ## Rules
 
 - **This repo owns the API contract.** Serializers → OpenAPI schema (drf-spectacular) → generated TypeScript types in `map/`. Every endpoint must produce an accurate schema. A contract change lands here first, then in `map/` as a separate commit.
 - **Secure by default.** The default permission is `IsAuthenticated`; open an endpoint only with an explicit `AllowAny`, and scope every query to what the requesting user may see.
 - **Client-generated UUIDs.** Shared records (missions, map items) are created offline on the device with UUIDv4 ids, and the server accepts those ids as-is. Use UUID primary keys for anything the app creates.
+- **Scheduled work.** Deleted accounts are purged by `python manage.py purge_deleted_accounts`, run daily by the `purge-deleted-accounts` SCHEDULED job in `.do/app.yaml` (locally by hand). Any new job needs the same env as `web` that settings require, notably `JWT_PRIVATE_KEY`.
 - **Migrations are additive first.** They run as a pre-deploy job while the old code is still serving (see the `migrations` skill).
 - **Config changes touch every place.** A new env var goes in `config/settings.py`, `.env.example`, `docker-compose.yml` and `.do/app.yaml` together.
 - Cross-repo plans live in `../docs/`; backend-only plans live in `docs/` here.

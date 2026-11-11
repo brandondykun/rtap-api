@@ -19,13 +19,17 @@ services:
       context: .
       args:
         INSTALL_DEV: "true"
-    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8080"
+    command: sh -c "python manage.py migrate && python manage.py createcachetable && python manage.py runserver 0.0.0.0:8080"
     environment:
       DJANGO_DEBUG: "true"
       DJANGO_SECRET_KEY: dev-insecure-secret-key
       DJANGO_ALLOWED_HOSTS: "*"
       DATABASE_URL: postgres://rtap:rtap@db:5432/rtap
       DRF_NUM_PROXIES: "0"
+      # No JWT_PRIVATE_KEY locally: a dev key is generated in /app/.jwt-dev-key.pem (git-ignored).
+      JWT_ALLOW_DEV_KEY: "true"
+      EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      DJANGO_ADMIN_PATH: admin/
     ports:
       - "8080:8080"
     volumes:
