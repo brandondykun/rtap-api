@@ -3,7 +3,7 @@
 #   doctl apps update <app-id> --spec .do/app.yaml
 # Fill in the GitHub repo and set the SECRET envs (DJANGO_SECRET_KEY, JWT_PRIVATE_KEY,
 # EMAIL_HOST_PASSWORD) as encrypted values in the console; JWT_PRIVATE_KEY on web, migrate and
-# purge-deleted-accounts.
+# purge-deleted-accounts, runtime only (scope RUN_TIME) so the build never sees it.
 name: rtap-api
 region: nyc
 services:
@@ -35,6 +35,7 @@ services:
         value: "1"
       - key: JWT_PRIVATE_KEY
         type: SECRET
+        scope: RUN_TIME
       - key: JWT_KEY_ID
         value: rtap-1
       # During a key change, publish the old public key so its tokens keep verifying:
@@ -49,7 +50,11 @@ services:
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
       # Lifetimes use the defaults: AUTH_ACCESS_TOKEN_MINUTES=15, AUTH_REFRESH_INACTIVITY_DAYS=180,
-      # AUTH_REFRESH_GRACE_SECONDS=30, ACCOUNT_DELETION_DAYS=30.
+      # AUTH_REFRESH_GRACE_SECONDS=30.
+      # Read when a user requests deletion (here, not in the purge job, which only deletes
+      # accounts already past their stored due date).
+      - key: ACCOUNT_DELETION_DAYS
+        value: "30"
       - key: EMAIL_BACKEND
         value: django.core.mail.backends.smtp.EmailBackend
       - key: EMAIL_HOST
@@ -86,6 +91,7 @@ jobs:
       # Settings refuse to load without a signing key, so every job needs it.
       - key: JWT_PRIVATE_KEY
         type: SECRET
+        scope: RUN_TIME
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
   # Daily: permanently delete accounts whose deletion window has passed.
@@ -108,10 +114,9 @@ jobs:
         value: ${db.DATABASE_URL}
       - key: JWT_PRIVATE_KEY
         type: SECRET
+        scope: RUN_TIME
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
-      - key: ACCOUNT_DELETION_DAYS
-        value: "30"
 databases:
   - name: db
     engine: PG

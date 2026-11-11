@@ -29,7 +29,10 @@ compose, App Platform's web service and the migrate job.
   at import without `JWT_PRIVATE_KEY` (unless `JWT_ALLOW_DEV_KEY` is on), so every job needs it.
 - `purge-deleted-accounts` is a `kind: SCHEDULED` job (daily cron, UTC) running
   `python manage.py purge_deleted_accounts`; it needs `DJANGO_SECRET_KEY`, `DATABASE_URL`,
-  `JWT_PRIVATE_KEY`.
+  `JWT_PRIVATE_KEY`. It deletes accounts past their stored due date, so it does not read
+  `ACCOUNT_DELETION_DAYS`; that one belongs on `web`, where deletions are scheduled.
+- `JWT_PRIVATE_KEY` is a `SECRET` with `scope: RUN_TIME` on `web`, `migrate` and
+  `purge-deleted-accounts`: settings need it at runtime, the Docker build never does.
 - `DRF_NUM_PROXIES` is 1 on App Platform, 0 locally.
 - `DATABASE_URL` comes from the attached managed database (`${db.DATABASE_URL}`).
 - `DJANGO_SECRET_KEY` is an encrypted secret set in the console, never in the spec or the repo.
