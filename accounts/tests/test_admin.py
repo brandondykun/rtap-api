@@ -327,6 +327,47 @@ def test_standard_delete_retires_public_id(admin_client, user):
     assert RetiredPublicId.objects.filter(public_id=public_id).exists()
 
 
+def bulk_delete(client, *users):
+    return client.post(
+        reverse("admin:accounts_user_changelist"),
+        {
+            "action": "delete_selected",
+            "post": "yes",
+            "_selected_action": [str(u.pk) for u in users],
+        },
+        follow=True,
+    )
+
+
+def test_bulk_delete_skips_own_account(admin_client, superuser, user):
+    resp = bulk_delete(admin_client, superuser, user)
+    assert resp.status_code == 200
+    assert User.objects.filter(pk=superuser.pk).exists()
+    assert not User.objects.filter(pk=user.pk).exists()
+    texts = [str(m) for m in resp.context["messages"]]
+    assert any(t.startswith("Skipped your own account") for t in texts)
+
+
+def test_bulk_delete_confirmation_leaves_out_own_account(admin_client, superuser, user):
+    resp = run_bulk_action(admin_client, "delete_selected", superuser, user)
+    assert resp.status_code == 200
+    assert list(resp.context["queryset"]) == [user]
+
+
+def test_bulk_delete_of_only_own_account_deletes_nothing(admin_client, superuser):
+    resp = bulk_delete(admin_client, superuser)
+    assert resp.status_code == 200
+    assert User.objects.filter(pk=superuser.pk).exists()
+
+
+def test_standard_delete_refuses_own_account(admin_client, superuser):
+    resp = admin_client.post(
+        reverse("admin:accounts_user_delete", args=[superuser.pk]), {"post": "yes"}
+    )
+    assert resp.status_code == 403
+    assert User.objects.filter(pk=superuser.pk).exists()
+
+
 # Change form and add form
 
 

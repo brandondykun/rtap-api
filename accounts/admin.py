@@ -4,10 +4,12 @@ Every custom action calls the account services (lifecycle, sessions, codes, emai
 to the admin change history through core.admin.log_admin_action.
 """
 
+import dataclasses
 from datetime import timedelta
 
 from django.conf import settings
 from django.contrib import admin, messages
+from django.contrib.admin.options import ActionLocation
 from django.contrib.auth.admin import GroupAdmin as BaseGroupAdmin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group
@@ -327,6 +329,38 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         super().save_model(request, obj, form, change)
         if turned_off:
             lifecycle.deactivate(obj)
+
+    def has_delete_permission(self, request, obj=None):
+        """No admin deletes their own account (as with "Delete now" and deactivate)."""
+        if obj is not None and obj.pk == request.user.pk:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def get_actions(self, request, action_location=ActionLocation.CHANGE_LIST):
+        actions = super().get_actions(request, action_location=action_location)
+        if "delete_selected" in actions:
+            action = actions["delete_selected"]
+            actions["delete_selected"] = dataclasses.replace(
+                action, func=self._delete_selected_except_self(action.func)
+            )
+        return actions
+
+    def _delete_selected_except_self(self, delete_selected):
+        def delete_selected_except_self(modeladmin, request, queryset):
+            own = queryset.filter(pk=request.user.pk)
+            if own.exists():
+                self.message_user(
+                    request,
+                    f"Skipped your own account ({request.user.email}).",
+                    messages.WARNING,
+                )
+                queryset = queryset.exclude(pk=request.user.pk)
+                if not queryset.exists():
+                    return None
+            return delete_selected(modeladmin, request, queryset)
+
+        delete_selected_except_self.allowed_permissions = delete_selected.allowed_permissions
+        return delete_selected_except_self
 
     def delete_model(self, request, obj):
         lifecycle.purge(obj)
