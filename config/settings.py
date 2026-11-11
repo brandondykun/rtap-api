@@ -176,6 +176,7 @@ if not JWT_PRIVATE_KEY and not JWT_ALLOW_DEV_KEY:
 AUTH_ACCESS_TOKEN_MINUTES = int(os.environ.get("AUTH_ACCESS_TOKEN_MINUTES", "15"))
 AUTH_REFRESH_INACTIVITY_DAYS = int(os.environ.get("AUTH_REFRESH_INACTIVITY_DAYS", "180"))
 AUTH_REFRESH_GRACE_SECONDS = int(os.environ.get("AUTH_REFRESH_GRACE_SECONDS", "30"))
+ACCOUNT_DELETION_DAYS = int(os.environ.get("ACCOUNT_DELETION_DAYS", "30"))
 
 # App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
 # internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.

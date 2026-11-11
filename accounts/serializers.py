@@ -85,6 +85,24 @@ class ResetPasswordSerializer(serializers.Serializer):
     device_label = serializers.CharField(required=False, allow_blank=True, max_length=100)
 
 
+@extend_schema_serializer(component_name="PublicUser")
+class PublicUserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["public_id", "preferred_callsign"]
+        read_only_fields = fields
+
+
+class DeleteAccountSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+
+
+class RestoreSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+    device_label = serializers.CharField(required=False, allow_blank=True, max_length=100)
+
+
 class ChangePasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
     new_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)

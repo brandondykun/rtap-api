@@ -25,9 +25,10 @@ def pending_deletion_error(user: User) -> ApiError:
     )
 
 
-def check_credentials(email: str, password: str) -> User:
+def check_credentials(email: str, password: str, allow_pending: bool = False) -> User:
     """Return the user for a correct email and password, else raise an ApiError.
 
+    A pending-deletion account raises account_pending_deletion unless allow_pending is set.
     The password hasher always runs, so timing does not reveal whether the account exists.
     """
     user = User.objects.filter(email=(email or "").strip().lower()).first()
@@ -38,6 +39,6 @@ def check_credentials(email: str, password: str) -> User:
         raise ApiError("invalid_credentials", "Incorrect email or password.", 401)
     if not user.is_active:
         raise ApiError("account_disabled", "This account has been disabled.", 403)
-    if user.pending_deletion:
+    if user.pending_deletion and not allow_pending:
         raise pending_deletion_error(user)
     return user

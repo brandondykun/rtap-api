@@ -6,7 +6,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
-from accounts import codes, emails, sessions
+from accounts import codes, emails, lifecycle, sessions
 from accounts.models import Session, User
 from accounts.serializers import (
     AuthResponseSerializer,
@@ -77,16 +77,8 @@ class ResetPasswordView(OpenView):
             user.set_password(data["new_password"])
             if user.email_confirmed_at is None:
                 user.email_confirmed_at = timezone.now()
-            user.deletion_requested_at = None
-            user.deletion_due_at = None
-            user.save(
-                update_fields=[
-                    "password",
-                    "email_confirmed_at",
-                    "deletion_requested_at",
-                    "deletion_due_at",
-                ]
-            )
+            user.save(update_fields=["password", "email_confirmed_at"])
+            lifecycle.restore(user)
             sessions.revoke_all(user, Session.RevokeReason.PASSWORD_RESET)
             pair = sessions.start_session(user, data.get("device_label", ""))
         return Response(auth_response(user, pair))
