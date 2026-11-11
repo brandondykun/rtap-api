@@ -1,0 +1,74 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
+from drf_spectacular.utils import extend_schema_serializer
+from rest_framework import serializers
+
+from .identity import normalize_callsign
+from .models import User
+
+
+class UserSerializer(serializers.ModelSerializer):
+    email_confirmed = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "email",
+            "email_confirmed",
+            "public_id",
+            "preferred_callsign",
+            "date_joined",
+        ]
+        read_only_fields = ["id", "email", "public_id", "date_joined"]
+
+    def validate_preferred_callsign(self, value: str) -> str:
+        try:
+            return normalize_callsign(value)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(error.messages) from None
+
+
+@extend_schema_serializer(component_name="TokenPair")
+class TokenPairSerializer(serializers.Serializer):
+    access = serializers.CharField()
+    refresh = serializers.CharField()
+    access_expires_at = serializers.DateTimeField()
+    refresh_expires_at = serializers.DateTimeField()
+
+
+@extend_schema_serializer(component_name="AuthResponse")
+class AuthResponseSerializer(serializers.Serializer):
+    user = UserSerializer()
+    tokens = TokenPairSerializer()
+
+
+def auth_response(user, pair) -> dict:
+    """The AuthResponse body for a user and a freshly issued TokenPair."""
+    return AuthResponseSerializer({"user": user, "tokens": pair}).data
+
+
+class RegisterSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+    preferred_callsign = serializers.CharField(required=False, allow_blank=True, max_length=40)
+    device_label = serializers.CharField(required=False, allow_blank=True, max_length=100)
+
+    def validate_preferred_callsign(self, value: str) -> str:
+        try:
+            return normalize_callsign(value)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(error.messages) from None
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+    device_label = serializers.CharField(required=False, allow_blank=True, max_length=100)
+
+
+class RefreshSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+
+
+class CodeSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=6)
