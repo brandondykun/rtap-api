@@ -142,3 +142,79 @@ def test_deactivate_revokes_sessions(user):
     lifecycle.reactivate(user)
     user.refresh_from_db()
     assert user.is_active
+
+
+def _past_due(email):
+    user = User.objects.create_user(email, PASSWORD)
+    user.deletion_requested_at = timezone.now() - timedelta(days=31)
+    user.deletion_due_at = timezone.now() - timedelta(days=1)
+    user.save()
+    return user
+
+
+def test_purge_due_skips_user_restored_after_selection(db, monkeypatch):
+    user = _past_due("race@example.com")
+    real_purge = lifecycle.purge
+
+    def restore_then_purge(candidate, **kwargs):
+        # A restore commits between purge_due's query and the purge of this row.
+        lifecycle.restore(User.objects.get(pk=candidate.pk))
+        return real_purge(candidate, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "purge", restore_then_purge)
+    assert lifecycle.purge_due() == 0
+    user.refresh_from_db()
+    assert not user.pending_deletion
+    assert not RetiredPublicId.objects.filter(public_id=user.public_id).exists()
+
+
+def test_purge_due_continues_after_a_failing_purge(db, monkeypatch, caplog):
+    bad = _past_due("bad@example.com")
+    good = _past_due("good@example.com")
+    real_purge = lifecycle.purge
+
+    def flaky_purge(candidate, **kwargs):
+        if candidate.pk == bad.pk:
+            raise RuntimeError("boom")
+        return real_purge(candidate, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "purge", flaky_purge)
+    assert lifecycle.purge_due() == 1
+    assert User.objects.filter(pk=bad.pk).exists()
+    assert not User.objects.filter(pk=good.pk).exists()
+    failure = next(r for r in caplog.records if r.levelname == "ERROR")
+    assert failure.name == "accounts" and failure.exc_info
+
+
+def test_purge_without_due_check_deletes_a_not_due_user(user):
+    """Admin "Delete now" purges regardless of the deletion window."""
+    assert lifecycle.purge(user) is True
+    assert not User.objects.filter(pk=user.pk).exists()
+
+
+def test_purge_already_gone_user(user):
+    stale = User.objects.get(pk=user.pk)
+    lifecycle.purge(user)
+    assert lifecycle.purge(stale) is False
+
+
+def test_restore_after_concurrent_purge(api_client, user, monkeypatch):
+    from accounts.views import account
+
+    lifecycle.schedule_deletion(user)
+    real_check = account.check_credentials
+
+    def check_then_purge(*args, **kwargs):
+        found = real_check(*args, **kwargs)
+        lifecycle.purge(User.objects.get(pk=found.pk))  # The purge job wins the race.
+        return found
+
+    monkeypatch.setattr(account, "check_credentials", check_then_purge)
+    resp = restore(api_client, user.email)
+    assert resp.status_code == 401
+    assert resp.json()["code"] == "invalid_credentials"
+    assert not Session.objects.filter(user_id=user.pk).exists()
+
+
+def test_restore_returns_false_when_not_pending(user):
+    assert lifecycle.restore(user) is False

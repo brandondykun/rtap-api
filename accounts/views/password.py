@@ -74,6 +74,10 @@ class ResetPasswordView(OpenView):
         codes.verify_code(user, RESET_PASSWORD, data["code"])
 
         with transaction.atomic():
+            # Lock the row first: if the purge job deleted the account after the lookup, stop
+            # here; if it hasn't yet, it waits and then sees the restored account and skips it.
+            if not User.objects.select_for_update().filter(pk=user.pk).exists():
+                raise ApiError("invalid_code", "Invalid code.", 400)
             user.set_password(data["new_password"])
             if user.email_confirmed_at is None:
                 user.email_confirmed_at = timezone.now()
@@ -100,6 +104,10 @@ class ChangePasswordView(ThrottledView):
             raise serializers.ValidationError({"current_password": ["Incorrect password."]})
         check_new_password(data["new_password"], user)
         with transaction.atomic():
+            # Lock the row first: if the purge job deleted the account after the lookup, stop
+            # here; if it hasn't yet, it waits and then sees the restored account and skips it.
+            if not User.objects.select_for_update().filter(pk=user.pk).exists():
+                raise ApiError("invalid_code", "Invalid code.", 400)
             user.set_password(data["new_password"])
             user.save(update_fields=["password"])
             sessions.revoke_all(

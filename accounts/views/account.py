@@ -4,7 +4,8 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from accounts import lifecycle, sessions
-from accounts.auth import check_credentials
+from accounts.auth import check_credentials, invalid_credentials
+from accounts.models import User
 from accounts.serializers import (
     AuthResponseSerializer,
     DeleteAccountSerializer,
@@ -14,6 +15,10 @@ from accounts.serializers import (
 from accounts.views.auth import OpenView, ThrottledView
 from core.exceptions import ApiError
 from core.schema import error_responses
+
+
+def not_pending_deletion() -> ApiError:
+    return ApiError("not_pending_deletion", "This account is not scheduled for deletion.", 400)
 
 
 class DeleteAccountView(ThrottledView):
@@ -46,10 +51,13 @@ class RestoreAccountView(OpenView):
         data = serializer.validated_data
         user = check_credentials(data["email"], data["password"], allow_pending=True)
         if not user.pending_deletion:
-            raise ApiError(
-                "not_pending_deletion", "This account is not scheduled for deletion.", 400
-            )
+            raise not_pending_deletion()
         with transaction.atomic():
-            lifecycle.restore(user)
+            # Re-checked under the row lock: the purge job may have deleted the account (or a
+            # parallel request restored it) since check_credentials read it.
+            if not lifecycle.restore(user):
+                if User.objects.filter(pk=user.pk).exists():
+                    raise not_pending_deletion()
+                raise invalid_credentials()
             pair = sessions.start_session(user, data.get("device_label", ""))
         return Response(auth_response(user, pair))

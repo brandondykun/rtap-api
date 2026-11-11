@@ -190,3 +190,23 @@ def test_reset_locks_after_five_wrong_codes(api_client, user):
     resp = reset(api_client, user.email, code)
     assert resp.status_code == 400
     assert resp.json()["code"] == "too_many_attempts"
+
+
+def test_reset_after_concurrent_purge(api_client, user, monkeypatch):
+    from accounts import codes, lifecycle
+    from accounts.models import User
+
+    lifecycle.schedule_deletion(user)
+    mail.outbox.clear()
+    forgot(api_client, user.email)
+    real_verify = codes.verify_code
+
+    def verify_then_purge(target, *args):
+        real_verify(target, *args)
+        lifecycle.purge(User.objects.get(pk=target.pk))  # The purge job wins the race.
+
+    monkeypatch.setattr(codes, "verify_code", verify_then_purge)
+    resp = reset(api_client, user.email, sent_code())
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "invalid_code"
+    assert not Session.objects.filter(user_id=user.pk).exists()

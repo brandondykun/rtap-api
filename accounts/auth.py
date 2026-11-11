@@ -17,6 +17,10 @@ def _dummy_password_hash() -> str:
     return _dummy_hash
 
 
+def invalid_credentials() -> ApiError:
+    return ApiError("invalid_credentials", "Incorrect email or password.", 401)
+
+
 def pending_deletion_error(user: User) -> ApiError:
     due = user.deletion_due_at
     data = {"deletion_due_at": DateTimeField().to_representation(due)} if due else None
@@ -34,9 +38,9 @@ def check_credentials(email: str, password: str, allow_pending: bool = False) ->
     user = User.objects.filter(email=(email or "").strip().lower()).first()
     if user is None:
         check_password(password, _dummy_password_hash())
-        raise ApiError("invalid_credentials", "Incorrect email or password.", 401)
+        raise invalid_credentials()
     if not user.check_password(password):
-        raise ApiError("invalid_credentials", "Incorrect email or password.", 401)
+        raise invalid_credentials()
     if not user.is_active:
         raise ApiError("account_disabled", "This account has been disabled.", 403)
     if user.pending_deletion and not allow_pending:
