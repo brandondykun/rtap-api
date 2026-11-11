@@ -493,7 +493,9 @@ def test_admin_path_default():
     assert reverse("admin:index") == "/admin/"
 
 
-def test_admin_sets_password(admin_client, user):
+def test_admin_sets_password_and_ends_sessions(admin_client, user):
+    start_session(user)
+    start_session(user)
     resp = admin_client.post(
         reverse("admin:auth_user_password_change", args=[user.pk]),
         {"password1": "brand new pass 512", "password2": "brand new pass 512"},
@@ -501,3 +503,60 @@ def test_admin_sets_password(admin_client, user):
     assert resp.status_code == 302
     user.refresh_from_db()
     assert user.check_password("brand new pass 512")
+    assert not live_sessions(user).exists()
+    assert Session.objects.filter(user=user, revoke_reason="admin").count() == 2
+    assert logged(user, "password change")
+
+
+def test_admin_password_form_error_keeps_sessions(admin_client, user):
+    start_session(user)
+    resp = admin_client.post(
+        reverse("admin:auth_user_password_change", args=[user.pk]),
+        {"password1": "brand new pass 512", "password2": "different pass 512"},
+    )
+    assert resp.status_code == 200
+    assert live_sessions(user).count() == 1
+
+
+def run_session_action(client, session, **headers):
+    action_url = reverse("admin:accounts_session_end_session", args=[session.pk])
+    assert client.get(action_url).status_code == 200
+    return client.post(action_url, {"_form_submitted": "on"}, headers=headers)
+
+
+def test_session_admin_end_session_detail_action(admin_client, user):
+    keep = start_session(user).session
+    end = start_session(user).session
+    detail = reverse("admin:accounts_session_change", args=[end.pk])
+    assert reverse("admin:accounts_session_end_session", args=[end.pk]) in (
+        admin_client.get(detail).content.decode()
+    )
+    resp = run_session_action(admin_client, end)
+    assert resp.status_code == 302
+    assert resp["Location"] == detail
+    end.refresh_from_db()
+    keep.refresh_from_db()
+    assert end.revoke_reason == "admin"
+    assert keep.revoked_at is None
+    assert LogEntry.objects.filter(object_id=str(end.pk), change_message="Ended session").exists()
+
+
+def test_session_admin_end_session_row_action_via_htmx(admin_client, user):
+    session = start_session(user).session
+    changelist = admin_client.get(reverse("admin:accounts_session_changelist")).content.decode()
+    assert reverse("admin:accounts_session_end_session", args=[session.pk]) in changelist
+    resp = run_session_action(admin_client, session, **{"HX-Request": "true"})
+    assert resp.status_code == 200
+    assert resp["HX-Redirect"] == reverse("admin:accounts_session_change", args=[session.pk])
+    session.refresh_from_db()
+    assert session.revoke_reason == "admin"
+
+
+def test_session_admin_end_session_already_ended(admin_client, user):
+    session = start_session(user).session
+    lifecycle.sessions.revoke(session, "sign_out")
+    resp = run_session_action(admin_client, session)
+    assert resp.status_code == 302
+    session.refresh_from_db()
+    assert session.revoke_reason == "sign_out"
+    assert not LogEntry.objects.filter(object_id=str(session.pk)).exists()

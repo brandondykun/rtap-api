@@ -335,6 +335,15 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         for user in queryset:
             lifecycle.purge(user)
 
+    def user_change_password(self, request, id, form_url=""):
+        """A password set by an admin signs the user out everywhere, like a reset does."""
+        response = super().user_change_password(request, id, form_url)
+        if request.method == "POST" and response.status_code == 302:
+            user = self.get_object(request, id)
+            sessions.revoke_all(user, ADMIN_REASON)
+            log_admin_action(request, user, "Ended all sessions after a password change")
+        return response
+
     # Action plumbing
 
     def _target(self, request, object_id) -> User | None:

@@ -28,6 +28,7 @@ python_files = ["test_*.py"]
 filterwarnings = [
     "ignore:No directory at:UserWarning",
     # django-unfold 0.110 still overrides get_action_choices() with the pre-6.1 signature.
+    # Remove once an unfold upgrade adds the action_location parameter (run pytest without it).
     "ignore:Overriding get_action_choices\\(\\) without the 'action_location'",
 ]
 env = ["DJANGO_SECRET_KEY=test-secret-key", "DJANGO_DEBUG=false", "CACHE_URL=locmem://", "JWT_ALLOW_DEV_KEY=true"]
