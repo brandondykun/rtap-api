@@ -26,12 +26,12 @@ dev = [
 DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["test_*.py"]
 filterwarnings = ["ignore:No directory at:UserWarning"]
-env = ["DJANGO_SECRET_KEY=test-secret-key", "DJANGO_DEBUG=false"]
+env = ["DJANGO_SECRET_KEY=test-secret-key", "DJANGO_DEBUG=false", "CACHE_URL=locmem://"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-extend-exclude = ["**/migrations/*"]
+extend-exclude = ["**/migrations/*", "docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "DJ"]
