@@ -18,7 +18,7 @@ RUN if [ "$INSTALL_DEV" = "true" ]; then uv sync --frozen --no-install-project; 
     else uv sync --frozen --no-dev --no-install-project; fi
 
 COPY . .
-RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput
+RUN DJANGO_SECRET_KEY=build-only JWT_ALLOW_DEV_KEY=true python manage.py collectstatic --noinput
 
 RUN useradd --create-home app && chown -R app /app
 USER app

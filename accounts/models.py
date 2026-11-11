@@ -1,5 +1,7 @@
 import uuid
+from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.db import models
 from django.utils import timezone
@@ -91,3 +93,40 @@ class EmailCode(models.Model):
 
     def __str__(self):
         return f"{self.purpose} for {self.user_id}"
+
+
+class Session(models.Model):
+    """One sign-in on one device. Refresh tokens carry its id and rotation generation."""
+
+    class RevokeReason(models.TextChoices):
+        SIGN_OUT = "sign_out"
+        PASSWORD_RESET = "password_reset"
+        PASSWORD_CHANGE = "password_change"
+        ADMIN = "admin"
+        REUSE_DETECTED = "reuse_detected"
+        DELETION = "deletion"
+        DEACTIVATED = "deactivated"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="sessions")
+    device_label = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_refreshed_at = models.DateTimeField(default=timezone.now)
+    generation = models.PositiveIntegerField(default=0)
+    rotated_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.CharField(max_length=20, choices=RevokeReason.choices, blank=True)
+
+    class Meta:
+        ordering = ["-last_refreshed_at"]
+
+    def __str__(self):
+        return f"{self.device_label or 'session'} for {self.user_id}"
+
+    @property
+    def is_live(self) -> bool:
+        """Not revoked and refreshed within the inactivity window."""
+        if self.revoked_at is not None:
+            return False
+        idle = timezone.now() - self.last_refreshed_at
+        return idle <= timedelta(days=settings.AUTH_REFRESH_INACTIVITY_DAYS)

@@ -3,7 +3,6 @@ import math
 from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from rest_framework import exceptions
-from rest_framework.views import exception_handler
 
 
 class ApiError(exceptions.APIException):
@@ -22,6 +21,10 @@ def _code(exc: exceptions.APIException) -> str:
 
 def api_exception_handler(exc, context):
     """Render every DRF error as {"code", "detail", "fields"?, "data"?}."""
+    # Imported here: rest_framework.views loads DEFAULT_AUTHENTICATION_CLASSES, whose
+    # authentication class imports ApiError from this module (a circular import otherwise).
+    from rest_framework.views import exception_handler
+
     response = exception_handler(exc, context)
     if response is None:
         return None

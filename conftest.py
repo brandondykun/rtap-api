@@ -4,6 +4,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import User
+from accounts.sessions import start_session
 
 PASSWORD = "correct horse 42"
 
@@ -26,3 +27,10 @@ def unconfirmed_user(db):
 @pytest.fixture
 def api_client():
     return APIClient()
+
+
+@pytest.fixture
+def auth_client(user):
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {start_session(user).access}")
+    return client

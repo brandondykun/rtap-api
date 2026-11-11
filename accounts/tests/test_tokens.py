@@ -1,0 +1,241 @@
+from datetime import timedelta
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from django.utils import timezone
+
+from accounts import keys
+from accounts.models import Session
+from accounts.sessions import refresh, reissue, revoke, revoke_all, start_session
+from accounts.tokens import decode
+from core.exceptions import ApiError
+
+from .helpers import travel
+
+
+def new_key():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    public_pem = (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+    return private_pem, public_pem
+
+
+def assert_error(code, fn, *args):
+    with pytest.raises(ApiError) as exc:
+        fn(*args)
+    assert exc.value.get_codes() == code
+    assert exc.value.status_code == 401
+
+
+def test_access_token_claims(user):
+    pair = start_session(user, "iPhone")
+    claims = jwt.decode(pair.access, options={"verify_signature": False})
+    assert claims["sub"] == str(user.id) and claims["sid"] == str(pair.session.id)
+    assert claims["email_confirmed"] is True and claims["typ"] == "access"
+    assert claims["aud"] == "rtap" and claims["iss"] == "rtap-api" and claims["jti"]
+    assert claims["exp"] - claims["iat"] == 15 * 60
+    assert jwt.get_unverified_header(pair.access)["kid"] == "rtap-1"
+    assert pair.access_expires_at - timezone.now() <= timedelta(minutes=15)
+    assert pair.session.device_label == "iPhone"
+
+
+def test_refresh_token_claims(user):
+    pair = start_session(user)
+    claims = jwt.decode(pair.refresh, options={"verify_signature": False})
+    assert claims["typ"] == "refresh" and claims["gen"] == pair.session.generation
+    assert claims["sub"] == str(user.id) and claims["sid"] == str(pair.session.id)
+    assert pair.refresh_expires_at == pair.session.last_refreshed_at + timedelta(days=180)
+
+
+def test_unconfirmed_user_claim(unconfirmed_user):
+    pair = start_session(unconfirmed_user)
+    assert decode(pair.access, "access")["email_confirmed"] is False
+
+
+def test_start_session_updates_last_login(user):
+    assert user.last_login is None
+    start_session(user)
+    user.refresh_from_db()
+    assert user.last_login is not None
+
+
+def test_jwks_verifies_tokens(user):
+    pair = start_session(user)
+    (jwk,) = keys.jwks()["keys"]
+    assert jwk["kid"] == "rtap-1" and jwk["alg"] == "RS256" and jwk["use"] == "sig"
+    assert "d" not in jwk  # public only
+    key = jwt.PyJWK(jwk)
+    claims = jwt.decode(pair.access, key, algorithms=["RS256"], audience="rtap")
+    assert claims["sub"] == str(user.id)
+
+
+def test_previous_key_still_verifies(user, settings):
+    key_a, public_a = new_key()
+    key_b, _ = new_key()
+    settings.JWT_PRIVATE_KEY = key_a
+    pair = start_session(user)
+
+    settings.JWT_PRIVATE_KEY = key_b
+    settings.JWT_KEY_ID = "rtap-2"
+    settings.JWT_PREVIOUS_PUBLIC_KEY = public_a
+    settings.JWT_PREVIOUS_KEY_ID = "rtap-1"
+    assert decode(pair.access, "access")["sub"] == str(user.id)
+    assert {k["kid"] for k in keys.jwks()["keys"]} == {"rtap-1", "rtap-2"}
+    assert jwt.get_unverified_header(start_session(user).access)["kid"] == "rtap-2"
+
+
+def test_unknown_key_rejected(user, settings):
+    key_a, _ = new_key()
+    settings.JWT_PRIVATE_KEY = key_a
+    pair = start_session(user)
+    settings.JWT_PRIVATE_KEY = new_key()[0]
+    assert_error("token_invalid", decode, pair.access, "access")
+
+
+def test_foreign_key_with_same_kid_rejected(user):
+    pair = start_session(user)
+    claims = jwt.decode(pair.access, options={"verify_signature": False})
+    forged = jwt.encode(claims, new_key()[0], algorithm="RS256", headers={"kid": "rtap-1"})
+    assert_error("token_invalid", decode, forged, "access")
+
+
+def test_hs256_token_rejected(user):
+    pair = start_session(user)
+    claims = jwt.decode(pair.access, options={"verify_signature": False})
+    forged = jwt.encode(claims, "x" * 32, algorithm="HS256", headers={"kid": "rtap-1"})
+    assert_error("token_invalid", decode, forged, "access")
+
+
+def test_wrong_audience_rejected(user, settings):
+    pair = start_session(user)
+    settings.JWT_AUDIENCE = "someone-else"
+    assert_error("token_invalid", decode, pair.access, "access")
+
+
+def test_wrong_issuer_rejected(user, settings):
+    pair = start_session(user)
+    settings.JWT_ISSUER = "someone-else"
+    assert_error("token_invalid", decode, pair.access, "access")
+
+
+def test_typ_mismatch_rejected(user):
+    pair = start_session(user)
+    assert_error("token_invalid", decode, pair.refresh, "access")
+    assert_error("token_invalid", decode, pair.access, "refresh")
+
+
+def test_dev_key_file_is_private(user, settings):
+    settings.JWT_PRIVATE_KEY = ""
+    start_session(user)
+    path = settings.BASE_DIR / ".jwt-dev-key.pem"
+    assert path.exists() and (path.stat().st_mode & 0o777) == 0o600
+
+
+def test_refresh_rotates(user):
+    pair = start_session(user)
+    new = refresh(pair.refresh)
+    assert new.session.id == pair.session.id
+    assert new.session.generation == pair.session.generation + 1
+    newer = refresh(new.refresh)
+    assert newer.session.generation == pair.session.generation + 2
+    assert decode(newer.access, "access")["sid"] == str(pair.session.id)
+
+
+def test_refresh_retry_within_grace(user):
+    pair = start_session(user)
+    first = refresh(pair.refresh)
+    retry = refresh(pair.refresh)
+    assert retry.session.generation == first.session.generation
+    session = Session.objects.get()
+    assert session.is_live and session.revoked_at is None
+    decode(first.access, "access")
+    decode(retry.access, "access")
+    # Both returned refresh tokens keep working.
+    assert refresh(retry.refresh).session.generation == first.session.generation + 1
+    assert refresh(first.refresh).session.is_live
+
+
+def test_refresh_retry_at_grace_edge(user, monkeypatch):
+    pair = start_session(user)
+    rotated_at = refresh(pair.refresh).session.rotated_at
+    monkeypatch.setattr(timezone, "now", lambda: rotated_at + timedelta(seconds=30))
+    refresh(pair.refresh)
+    assert Session.objects.get().revoked_at is None
+
+
+def test_reuse_after_grace_revokes(user, monkeypatch):
+    pair = start_session(user)
+    newest = refresh(pair.refresh)
+    travel(monkeypatch, timedelta(seconds=31))
+    assert_error("session_revoked", refresh, pair.refresh)
+    assert_error("session_revoked", refresh, newest.refresh)
+    session = Session.objects.get()
+    assert session.revoke_reason == "reuse_detected" and session.revoked_at is not None
+
+
+def test_older_generation_revokes(user):
+    pair = start_session(user)
+    second = refresh(pair.refresh)
+    third = refresh(second.refresh)
+    assert_error("session_revoked", refresh, pair.refresh)
+    assert_error("session_revoked", refresh, third.refresh)
+    assert Session.objects.get().revoke_reason == "reuse_detected"
+
+
+def test_idle_180_days_expires(user, monkeypatch):
+    pair = start_session(user)
+    travel(monkeypatch, timedelta(days=180, seconds=1))
+    assert_error("session_revoked", refresh, pair.refresh)
+
+
+def test_refresh_just_inside_180_days(user, monkeypatch):
+    pair = start_session(user)
+    travel(monkeypatch, timedelta(days=179, hours=23))
+    assert refresh(pair.refresh).session.is_live
+
+
+def test_refresh_for_inactive_user_revoked(user):
+    pair = start_session(user)
+    user.is_active = False
+    user.save()
+    assert_error("session_revoked", refresh, pair.refresh)
+
+
+def test_refresh_garbage_is_token_invalid(db):
+    assert_error("token_invalid", refresh, "garbage")
+
+
+def test_reissue_rotates_and_picks_up_confirmation(unconfirmed_user):
+    pair = start_session(unconfirmed_user)
+    unconfirmed_user.email_confirmed_at = timezone.now()
+    unconfirmed_user.save()
+    new = reissue(pair.session)
+    assert decode(new.access, "access")["email_confirmed"] is True
+    assert new.session.generation == pair.session.generation + 1
+    refresh(new.refresh)
+
+
+def test_reissue_revoked_session(user):
+    pair = start_session(user)
+    revoke(pair.session, "sign_out")
+    assert_error("session_revoked", reissue, pair.session)
+
+
+def test_revoke_all_except(user):
+    keep = start_session(user).session
+    other = start_session(user).session
+    revoke_all(user, "password_change", except_session=keep)
+    keep.refresh_from_db()
+    other.refresh_from_db()
+    assert keep.is_live and not other.is_live
+    assert other.revoke_reason == "password_change"

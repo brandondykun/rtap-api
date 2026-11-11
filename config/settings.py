@@ -150,10 +150,31 @@ EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "rtap <no-reply@example.com>")
 
+# JWT signing (RS256). JWT_PRIVATE_KEY is a PEM; literal "\n" sequences are turned into newlines
+# so it fits in a single-line env var. During a key change, publish the old public key as
+# JWT_PREVIOUS_PUBLIC_KEY / JWT_PREVIOUS_KEY_ID so tokens it signed keep verifying.
+JWT_PRIVATE_KEY = os.environ.get("JWT_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+JWT_KEY_ID = os.environ.get("JWT_KEY_ID", "rtap-1")
+JWT_PREVIOUS_PUBLIC_KEY = os.environ.get("JWT_PREVIOUS_PUBLIC_KEY", "").replace("\\n", "\n").strip()
+JWT_PREVIOUS_KEY_ID = os.environ.get("JWT_PREVIOUS_KEY_ID", "")
+JWT_AUDIENCE = os.environ.get("JWT_AUDIENCE", "rtap")
+JWT_ISSUER = os.environ.get("JWT_ISSUER", "rtap-api")
+# Without a key, a local one is generated in BASE_DIR/.jwt-dev-key.pem (never in production).
+JWT_ALLOW_DEV_KEY = env_bool("JWT_ALLOW_DEV_KEY", DEBUG)
+if not JWT_PRIVATE_KEY and not JWT_ALLOW_DEV_KEY:
+    raise RuntimeError("JWT_PRIVATE_KEY must be set when JWT_ALLOW_DEV_KEY is off")
+
+AUTH_ACCESS_TOKEN_MINUTES = int(os.environ.get("AUTH_ACCESS_TOKEN_MINUTES", "15"))
+AUTH_REFRESH_INACTIVITY_DAYS = int(os.environ.get("AUTH_REFRESH_INACTIVITY_DAYS", "180"))
+AUTH_REFRESH_GRACE_SECONDS = int(os.environ.get("AUTH_REFRESH_GRACE_SECONDS", "30"))
+
 SILENCED_SYSTEM_CHECKS = ["security.W004", "security.W008"]
 
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Bearer JWTs only. The admin keeps Django session sign-in through the middleware; API
+    # session auth stays off so CSRF never applies to the API.
+    "DEFAULT_AUTHENTICATION_CLASSES": ["accounts.authentication.BearerAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"]
     + (["rest_framework.renderers.BrowsableAPIRenderer"] if DEBUG else []),

@@ -26,7 +26,7 @@ dev = [
 DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["test_*.py"]
 filterwarnings = ["ignore:No directory at:UserWarning"]
-env = ["DJANGO_SECRET_KEY=test-secret-key", "DJANGO_DEBUG=false", "CACHE_URL=locmem://"]
+env = ["DJANGO_SECRET_KEY=test-secret-key", "DJANGO_DEBUG=false", "CACHE_URL=locmem://", "JWT_ALLOW_DEV_KEY=true"]
 
 [tool.ruff]
 line-length = 100
