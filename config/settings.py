@@ -135,19 +135,28 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
-# App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
-# internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.
-EMAIL_BACKEND = os.environ.get(
+# Outgoing email (Django 6.1 MAILERS). Same env vars as the old EMAIL_* settings. Only the SMTP
+# backend takes connection options; the console backend rejects them.
+_email_backend = os.environ.get(
     "EMAIL_BACKEND",
     "django.core.mail.backends.console.EmailBackend"
     if DEBUG
     else "django.core.mail.backends.smtp.EmailBackend",
 )
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
-EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+MAILERS = {
+    "default": {
+        "BACKEND": _email_backend,
+        "OPTIONS": {
+            "host": os.environ.get("EMAIL_HOST", "smtp.gmail.com"),
+            "port": int(os.environ.get("EMAIL_PORT", "587")),
+            "use_tls": env_bool("EMAIL_USE_TLS", True),
+            "username": os.environ.get("EMAIL_HOST_USER", ""),
+            "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
+        }
+        if _email_backend.endswith("smtp.EmailBackend")
+        else {},
+    },
+}
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "rtap <no-reply@example.com>")
 
 # JWT signing (RS256). JWT_PRIVATE_KEY is a PEM; literal "\n" sequences are turned into newlines
@@ -168,6 +177,8 @@ AUTH_ACCESS_TOKEN_MINUTES = int(os.environ.get("AUTH_ACCESS_TOKEN_MINUTES", "15"
 AUTH_REFRESH_INACTIVITY_DAYS = int(os.environ.get("AUTH_REFRESH_INACTIVITY_DAYS", "180"))
 AUTH_REFRESH_GRACE_SECONDS = int(os.environ.get("AUTH_REFRESH_GRACE_SECONDS", "30"))
 
+# App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
+# internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.
 SILENCED_SYSTEM_CHECKS = ["security.W004", "security.W008"]
 
 REST_FRAMEWORK = {
