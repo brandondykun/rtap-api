@@ -1,0 +1,5 @@
+Your rtap confirmation code is {{ code }}
+
+Enter it in the app to confirm your email. It expires in {{ minutes }} minutes.
+
+If you did not create an rtap account, you can ignore this email.

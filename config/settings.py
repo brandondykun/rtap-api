@@ -137,6 +137,19 @@ if not DEBUG:
 
 # App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
 # internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "rtap <no-reply@example.com>")
+
 SILENCED_SYSTEM_CHECKS = ["security.W004", "security.W008"]
 
 REST_FRAMEWORK = {
