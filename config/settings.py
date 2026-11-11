@@ -195,6 +195,10 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"]
     + (["rest_framework.renderers.BrowsableAPIRenderer"] if DEBUG else []),
     "EXCEPTION_HANDLER": "core.exceptions.api_exception_handler",
+    # Throttles identify anonymous clients by IP. 0 uses REMOTE_ADDR and ignores X-Forwarded-For;
+    # N > 0 trusts the Nth address from the right of X-Forwarded-For (the one the platform proxy
+    # appended). Never leave it unset: DRF would then key on the whole client-supplied header.
+    "NUM_PROXIES": int(os.environ.get("DRF_NUM_PROXIES", "0")),
     "DEFAULT_THROTTLE_RATES": {
         "auth_login": "10/min",
         "auth_register": "10/hour",

@@ -33,7 +33,8 @@ compose, App Platform's web service and the migrate job.
 ## Environment variables
 
 Current: `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`,
-`DJANGO_CSRF_TRUSTED_ORIGINS`, `DATABASE_URL`, `DJANGO_LOG_LEVEL`, `PORT`, `WEB_CONCURRENCY`.
+`DJANGO_CSRF_TRUSTED_ORIGINS`, `DATABASE_URL`, `DJANGO_LOG_LEVEL`, `PORT`, `WEB_CONCURRENCY`,
+`DRF_NUM_PROXIES`.
 
 Adding one means updating, in the same commit:
 

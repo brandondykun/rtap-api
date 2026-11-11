@@ -173,3 +173,37 @@ def test_jwks(api_client, db):
     resp = api_client.get(reverse("auth-jwks"))
     assert resp.status_code == 200
     assert resp.json()["keys"][0]["kid"] == "rtap-1"
+
+
+def _login_attempts(client, count, forwarded_for):
+    body = {"email": "nobody@example.com", "password": "nope nope nope"}
+    return [
+        post(client, "auth-login", body, HTTP_X_FORWARDED_FOR=forwarded_for(i)).status_code
+        for i in range(count)
+    ]
+
+
+def test_throttle_ignores_forwarded_for_without_proxy(api_client, db, settings):
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 0}
+    statuses = _login_attempts(api_client, 11, lambda i: f"1.2.3.{i}")
+    assert statuses[-1] == 429
+
+
+def test_throttle_trusts_only_the_proxy_appended_address(api_client, db, settings):
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 1}
+    # The client varies the leading entries; the proxy-appended last one stays the same.
+    statuses = _login_attempts(api_client, 11, lambda i: f"1.2.3.{i}, 10.0.0.1")
+    assert statuses[-1] == 429
+    # A different real client (different last entry) has its own budget.
+    other = post(
+        api_client,
+        "auth-login",
+        {"email": "nobody@example.com", "password": "nope nope nope"},
+        HTTP_X_FORWARDED_FOR="1.2.3.0, 10.0.0.2",
+    )
+    assert other.status_code == 401
+
+
+def test_num_proxies_is_configured(settings):
+    # Unset means DRF keys anonymous throttles on the whole client-supplied header.
+    assert isinstance(settings.REST_FRAMEWORK["NUM_PROXIES"], int)

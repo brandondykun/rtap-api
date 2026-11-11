@@ -29,6 +29,8 @@ services:
         value: ${APP_URL}
       - key: DATABASE_URL
         value: ${db.DATABASE_URL}
+      - key: DRF_NUM_PROXIES
+        value: "1"
 jobs:
   - name: migrate
     kind: PRE_DEPLOY
