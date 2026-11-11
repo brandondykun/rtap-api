@@ -1,6 +1,8 @@
 from unittest.mock import ANY
 
 import pytest
+from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.http import Http404
 from rest_framework.exceptions import (
     NotAuthenticated,
     PermissionDenied,
@@ -79,3 +81,15 @@ def test_is_email_confirmed(rf, user, unconfirmed_user):
 
 def test_error_responses_maps_statuses():
     assert error_responses(400, 401) == {400: ErrorSerializer, 401: ErrorSerializer}
+
+
+def test_django_http404_maps_to_not_found():
+    resp = handler(Http404())
+    assert resp.status_code == 404
+    assert resp.data["code"] == "not_found"
+
+
+def test_django_permission_denied_maps_to_permission_denied():
+    resp = handler(DjangoPermissionDenied())
+    assert resp.status_code == 403
+    assert resp.data["code"] == "permission_denied"

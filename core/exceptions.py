@@ -1,5 +1,7 @@
 import math
 
+from django.core.exceptions import PermissionDenied
+from django.http import Http404
 from rest_framework import exceptions
 from rest_framework.views import exception_handler
 
@@ -23,6 +25,12 @@ def api_exception_handler(exc, context):
     response = exception_handler(exc, context)
     if response is None:
         return None
+
+    # DRF converts these internally without rebinding the caller's exc; mirror it.
+    if isinstance(exc, Http404):
+        exc = exceptions.NotFound()
+    elif isinstance(exc, PermissionDenied):
+        exc = exceptions.PermissionDenied()
 
     if isinstance(exc, exceptions.ValidationError):
         fields = response.data
