@@ -193,9 +193,28 @@ def test_older_generation_revokes(user):
 
 
 def test_idle_180_days_expires(user, monkeypatch):
+    # Real path: the refresh token's exp (last refresh + 180 d) has passed on PyJWT's clock.
+    with monkeypatch.context() as m:
+        travel(m, -timedelta(days=180, seconds=1))
+        pair = start_session(user)
+    assert_error("session_revoked", decode, pair.refresh, "refresh")
+    assert_error("session_revoked", refresh, pair.refresh)
+
+
+def test_idle_session_check_revokes(user, monkeypatch):
+    # The session-side idle check is authoritative even while the token's exp still holds.
     pair = start_session(user)
     travel(monkeypatch, timedelta(days=180, seconds=1))
     assert_error("session_revoked", refresh, pair.refresh)
+
+
+def test_expired_access_token_is_token_invalid(user, monkeypatch):
+    with monkeypatch.context() as m:
+        travel(m, -timedelta(minutes=16))
+        pair = start_session(user)
+    assert_error("token_invalid", decode, pair.access, "access")
+    assert_error("token_invalid", decode, pair.access, "refresh")
+    assert_error("token_invalid", refresh, pair.access)
 
 
 def test_refresh_just_inside_180_days(user, monkeypatch):

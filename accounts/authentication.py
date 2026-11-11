@@ -7,8 +7,8 @@ from rest_framework.exceptions import AuthenticationFailed
 from core.exceptions import ApiError
 
 from .models import Session
-from .sessions import session_revoked, user_can_use_sessions
-from .tokens import decode, token_invalid
+from .sessions import user_can_use_sessions
+from .tokens import decode, session_revoked, token_invalid
 
 
 def _failed(error: ApiError) -> AuthenticationFailed:

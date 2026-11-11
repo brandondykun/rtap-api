@@ -8,14 +8,15 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from core.exceptions import ApiError
-
 from .models import Session
-from .tokens import TokenPair, decode, encode_access, encode_refresh, token_invalid
-
-
-def session_revoked() -> ApiError:
-    return ApiError("session_revoked", "This session has ended. Sign in again.", 401)
+from .tokens import (
+    TokenPair,
+    decode,
+    encode_access,
+    encode_refresh,
+    session_revoked,
+    token_invalid,
+)
 
 
 def user_can_use_sessions(user) -> bool:

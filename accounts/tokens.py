@@ -32,6 +32,10 @@ def token_invalid() -> ApiError:
     return ApiError("token_invalid", "The token is invalid or expired.", 401)
 
 
+def session_revoked() -> ApiError:
+    return ApiError("session_revoked", "This session has ended. Sign in again.", 401)
+
+
 def _encode(claims: dict, issued_at: datetime, expires_at: datetime) -> str:
     kid, key = keys.signing_key()
     payload = {
@@ -69,21 +73,31 @@ def encode_refresh(session: "Session") -> tuple[str, datetime]:
     return _encode(claims, now, expires_at), expires_at
 
 
+def _verify(token: str, key, verify_exp: bool = True) -> dict:
+    return jwt.decode(
+        token,
+        key,
+        algorithms=["RS256"],
+        audience=settings.JWT_AUDIENCE,
+        issuer=settings.JWT_ISSUER,
+        options={"require": REQUIRED_CLAIMS, "verify_exp": verify_exp},
+    )
+
+
 def decode(token: str, typ: Literal["access", "refresh"]) -> dict:
-    """Verify a token of the given type. Any failure is a 401 token_invalid."""
+    """Verify a token of the given type. Any failure is a 401 token_invalid, except an
+    expired refresh token: its exp is the session's idle deadline, so that is session_revoked."""
     try:
         kid = jwt.get_unverified_header(token).get("kid")
         key = keys.verification_keys().get(kid) if isinstance(kid, str) else None
         if key is None:
             raise token_invalid()
-        claims = jwt.decode(
-            token,
-            key,
-            algorithms=["RS256"],
-            audience=settings.JWT_AUDIENCE,
-            issuer=settings.JWT_ISSUER,
-            options={"require": REQUIRED_CLAIMS},
-        )
+        try:
+            claims = _verify(token, key)
+        except jwt.ExpiredSignatureError:
+            if typ == "refresh" and _verify(token, key, verify_exp=False).get("typ") == typ:
+                raise session_revoked() from None
+            raise
     except jwt.PyJWTError:
         raise token_invalid() from None
     if claims.get("typ") != typ:
