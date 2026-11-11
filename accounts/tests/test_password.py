@@ -1,10 +1,11 @@
 from datetime import timedelta
 
+import pytest
 from django.core import mail
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts.models import Session
+from accounts.models import EmailCode, Session
 from accounts.sessions import start_session
 from accounts.tests.test_confirm import sent_code
 from conftest import PASSWORD
@@ -168,3 +169,24 @@ def test_change_password_weak(auth_client):
 
 def test_change_password_requires_auth(api_client, db):
     assert post(api_client, "me-change-password").status_code == 401
+
+
+# transaction=True so a rollback of the attempt counter is not hidden by the test wrapper.
+@pytest.mark.django_db(transaction=True)
+def test_reset_wrong_code_counts_attempt(api_client, user):
+    forgot(api_client, user.email)
+    wrong = "000000" if sent_code() != "000000" else "111111"
+    assert reset(api_client, user.email, wrong).status_code == 400
+    assert EmailCode.objects.get(user=user, purpose="reset_password").attempts == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reset_locks_after_five_wrong_codes(api_client, user):
+    forgot(api_client, user.email)
+    code = sent_code()
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(5):
+        reset(api_client, user.email, wrong)
+    resp = reset(api_client, user.email, code)
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "too_many_attempts"

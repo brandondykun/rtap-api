@@ -69,8 +69,11 @@ class ResetPasswordView(OpenView):
         if user is None or not user.is_active:
             raise ApiError("invalid_code", "Invalid code.", 400)
 
+        # Outside any atomic block: verify_code commits its own attempt count and used_at,
+        # which an outer rollback would undo.
+        codes.verify_code(user, RESET_PASSWORD, data["code"])
+
         with transaction.atomic():
-            codes.verify_code(user, RESET_PASSWORD, data["code"])
             user.set_password(data["new_password"])
             if user.email_confirmed_at is None:
                 user.email_confirmed_at = timezone.now()

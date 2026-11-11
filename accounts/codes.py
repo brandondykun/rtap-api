@@ -48,7 +48,11 @@ def issue_code(user, purpose: str) -> str:
 
 
 def verify_code(user, purpose: str, code: str) -> None:
-    """Consume the newest unused code if it matches, else raise an ApiError."""
+    """Consume the newest unused code if it matches, else raise an ApiError.
+
+    Callers must not wrap this in an outer atomic block: a failure would roll back the
+    attempt count.
+    """
     with transaction.atomic():
         record = (
             EmailCode.objects.select_for_update()
