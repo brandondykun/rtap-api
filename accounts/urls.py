@@ -18,7 +18,7 @@ urlpatterns = [
     ),
     path("auth/password/reset/", password.ResetPasswordView.as_view(), name="auth-password-reset"),
     path("me/", me.MeView.as_view(), name="me"),
-    path("me/password/", password.ChangePasswordView.as_view(), name="me-change-password"),
+    path("me/change-password/", password.ChangePasswordView.as_view(), name="me-change-password"),
     path("me/delete/", account.DeleteAccountView.as_view(), name="me-delete"),
     path("auth/restore/", account.RestoreAccountView.as_view(), name="auth-restore"),
     path("users/lookup/<str:public_id>/", lookup.UserLookupView.as_view(), name="user-lookup"),

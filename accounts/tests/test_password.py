@@ -210,3 +210,7 @@ def test_reset_after_concurrent_purge(api_client, user, monkeypatch):
     assert resp.status_code == 400
     assert resp.json()["code"] == "invalid_code"
     assert not Session.objects.filter(user_id=user.pk).exists()
+
+
+def test_change_password_path_matches_spec():
+    assert reverse("me-change-password") == "/api/v1/me/change-password/"
