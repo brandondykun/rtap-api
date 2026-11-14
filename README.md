@@ -1,6 +1,33 @@
-# rtap API
+# RTAP API
 
-Django REST Framework backend for rtap. See `AGENTS.md` for stack, layout and commands.
+The backend for **RTAP** (Realtime Team Awareness Platform), an offline-first tactical map for iPhone
+([App Store](https://apps.apple.com/app/id6834856833)). The app works fully on the phone today. This API is the
+foundation for what comes next: accounts, then cloud sync and shared maps for teams. The app and the website live in
+their own repositories.
+
+> Training and simulation only. RTAP is not for real-world military use or targeting.
+
+## What's here
+
+- **Accounts:** register, email confirmation, login, password reset and change, and account deletion with a 30-day
+  window to restore it before a scheduled job removes it for good.
+- **Token auth:** short-lived RS256 JWT access tokens with refresh sessions that rotate, a published JWKS
+  (`/api/v1/auth/jwks.json`), and key rotation without signing anyone out.
+- **Safe defaults:** every endpoint requires a signed-in user unless it opts out, per-endpoint throttling, and limits on
+  code attempts.
+- **Schema first:** drf-spectacular generates the OpenAPI schema from the serializers, and the app's TypeScript types
+  are generated from that schema, never written by hand.
+- **Admin:** a Django admin built on Unfold, served from a configurable path.
+
+## Built with
+
+- Python 3.13, [Django](https://www.djangoproject.com) 6 and [Django REST Framework](https://www.django-rest-framework.org)
+- PostgreSQL 17 (SQLite for local tests), [uv](https://docs.astral.sh/uv/) for dependencies
+- [drf-spectacular](https://drf-spectacular.readthedocs.io) for the OpenAPI schema and docs, PyJWT for tokens
+- pytest and Ruff, with 220+ tests
+- Docker, deployed on DigitalOcean App Platform with a managed Postgres database
+
+[`AGENTS.md`](AGENTS.md) has the project layout, commands and rules.
 
 ## Quick start
 
@@ -13,6 +40,15 @@ docker compose up --build
 ```
 
 Visit http://localhost:8080/api/v1/health/ and http://localhost:8080/api/docs/.
+
+## Checks
+
+```sh
+uv run ruff check .
+uv run ruff format --check .
+uv run python manage.py makemigrations --check --dry-run
+uv run pytest
+```
 
 ## Deploy (DigitalOcean App Platform)
 
@@ -80,3 +116,8 @@ https://docs.digitalocean.com/products/app-platform/reference/app-spec/) runs
 ```sh
 docker compose exec web python manage.py purge_deleted_accounts
 ```
+
+## License
+
+Copyright © 2026 Eratas Software LLC. All rights reserved. The source is public to read, not open source: see
+[LICENSE](LICENSE).
