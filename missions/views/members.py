@@ -28,6 +28,12 @@ class MissionMembersView(APIView):
     permission_classes = BASE_PERMISSIONS
 
     @extend_schema(
+        tags=["Members"],
+        summary="List members",
+        description=(
+            "The mission's active members, owner first, then by join time. Any active member can"
+            " see them. A mission the user isn't in is 404."
+        ),
         responses={200: MemberSerializer(many=True), **error_responses(401, 403, 404)},
     )
     def get(self, request, mission_id):
@@ -54,6 +60,13 @@ class MissionLeaveView(APIView):
     permission_classes = BASE_PERMISSIONS
 
     @extend_schema(
+        tags=["Members"],
+        summary="Leave a mission",
+        description=(
+            "Leave the mission. Membership ends at once, so the app must copy the mission locally"
+            " before calling this; after it, sync stops sending the mission. The owner can't"
+            " leave (`owner_cannot_leave`); they delete the mission instead."
+        ),
         request=None,
         responses={204: None, **error_responses(400, 401, 403, 404)},
     )
@@ -71,6 +84,15 @@ class MissionMemberRemoveView(APIView):
     permission_classes = BASE_PERMISSIONS
 
     @extend_schema(
+        tags=["Members"],
+        summary="Remove a member",
+        description=(
+            "Owner only (`not_mission_owner` otherwise). With `force: false` (the default) the"
+            " member keeps a local copy: the mission shows up in their Departures until their"
+            " device copies it. With `force: true` the mission is deleted from their device."
+            " Removing the owner is refused (`owner_cannot_leave`); a public ID that isn't an"
+            " active member is 404."
+        ),
         request=RemoveMemberSerializer,
         responses={204: None, **error_responses(400, 401, 403, 404)},
     )

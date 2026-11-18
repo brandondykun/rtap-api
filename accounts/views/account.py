@@ -25,6 +25,15 @@ class DeleteAccountView(ThrottledView):
     throttle_scope = "auth_code"
 
     @extend_schema(
+        tags=["Account"],
+        summary="Delete my account",
+        description=(
+            "Schedule the account for deletion, given the password. Every session is signed out"
+            " and a confirmation email is sent. The account is deleted for good after a grace"
+            " period (30 days by default); until then, Restore account, or a password reset,"
+            " cancels it. When it is deleted, missions the user owns end for the other members,"
+            " who keep their local copies."
+        ),
         request=DeleteAccountSerializer,
         responses={204: None, **error_responses(400, 401, 429)},
     )
@@ -42,6 +51,14 @@ class RestoreAccountView(OpenView):
     throttle_scope = "auth_login"
 
     @extend_schema(
+        tags=["Auth"],
+        summary="Restore account",
+        description=(
+            "Cancel a scheduled account deletion with the email and password, and sign in on"
+            " this device. Use it after Sign in or Create account answers that the account is"
+            " scheduled for deletion. An account that isn't scheduled gets 400"
+            " `not_pending_deletion`."
+        ),
         request=RestoreSerializer,
         responses={200: AuthResponseSerializer, **error_responses(400, 401, 403, 429)},
     )

@@ -48,6 +48,15 @@ class RegisterView(OpenView):
     throttle_scope = "auth_register"
 
     @extend_schema(
+        tags=["Auth"],
+        summary="Create an account",
+        description=(
+            "Create an account with an email and password and sign in on this device. Returns the"
+            " user and a token pair. A 6-digit confirmation code is emailed; the account can sign"
+            " in right away, but sharing needs a confirmed email (see Confirm email). An email"
+            " that belongs to an account scheduled for deletion gets 403 with the date it will"
+            " be deleted, so the app can offer to restore it."
+        ),
         request=RegisterSerializer,
         responses={201: AuthResponseSerializer, **error_responses(400, 403, 429)},
     )
@@ -89,6 +98,13 @@ class LoginView(OpenView):
     throttle_scope = "auth_login"
 
     @extend_schema(
+        tags=["Auth"],
+        summary="Sign in",
+        description=(
+            "Sign in with email and password and start a new session on this device. Returns the"
+            " user and a token pair. Wrong credentials get 401; an account scheduled for deletion"
+            " gets 403 so the app can offer to restore it."
+        ),
         request=LoginSerializer,
         responses={200: AuthResponseSerializer, **error_responses(400, 401, 403, 429)},
     )
@@ -105,6 +121,14 @@ class RefreshView(OpenView):
     throttle_scope = "auth_refresh"
 
     @extend_schema(
+        tags=["Auth"],
+        summary="Refresh tokens",
+        description=(
+            "Swap a refresh token for a new token pair when the access token expires. Refresh"
+            " tokens rotate: each one works once, and the app must store the new pair. Retrying"
+            " the previous token shortly after a lost response still works; reusing an old token"
+            " otherwise ends the whole session (401), which means sign in again."
+        ),
         request=RefreshSerializer,
         responses={200: TokenPairSerializer, **error_responses(400, 401, 429)},
     )
@@ -116,7 +140,16 @@ class RefreshView(OpenView):
 
 
 class LogoutView(APIView):
-    @extend_schema(request=None, responses={204: None, **error_responses(401)})
+    @extend_schema(
+        tags=["Auth"],
+        summary="Sign out",
+        description=(
+            "End the current session. Its refresh token stops working; other devices stay"
+            " signed in. Needs the access token."
+        ),
+        request=None,
+        responses={204: None, **error_responses(401)},
+    )
     def post(self, request):
         sessions.revoke(request.session_obj, Session.RevokeReason.SIGN_OUT)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -126,6 +159,13 @@ class ConfirmEmailView(ThrottledView):
     throttle_scope = "auth_code"
 
     @extend_schema(
+        tags=["Auth"],
+        summary="Confirm email",
+        description=(
+            "Confirm the account's email with the 6-digit code that was emailed at sign-up."
+            " Returns a new token pair whose access token carries the confirmation; use it from"
+            " now on. Needs the access token."
+        ),
         request=CodeSerializer,
         responses={200: AuthResponseSerializer, **error_responses(400, 401, 429)},
     )
@@ -145,7 +185,16 @@ class ConfirmEmailView(ThrottledView):
 class ResendConfirmEmailView(ThrottledView):
     throttle_scope = "auth_code"
 
-    @extend_schema(request=None, responses={204: None, **error_responses(400, 401, 429)})
+    @extend_schema(
+        tags=["Auth"],
+        summary="Resend confirmation code",
+        description=(
+            "Email a new confirmation code. The previous code stops working. Too soon after the"
+            " last one gets 429 with how long to wait. Needs the access token."
+        ),
+        request=None,
+        responses={204: None, **error_responses(400, 401, 429)},
+    )
     def post(self, request):
         user = request.user
         if user.email_confirmed:
@@ -160,6 +209,12 @@ class ResendConfirmEmailView(ThrottledView):
 class JwksView(OpenView):
     @extend_schema(
         operation_id="v1_auth_jwks_retrieve",
+        tags=["Auth"],
+        summary="Token signing keys",
+        description=(
+            "The public keys that verify this API's access tokens (JWKS). For other services"
+            " that need to check a token, such as PowerSync. No sign-in needed."
+        ),
         request=None,
         responses={
             200: inline_serializer(

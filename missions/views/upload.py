@@ -78,12 +78,22 @@ class SyncUploadView(ThrottledView):
             200: UploadResponseSerializer,
             **error_responses(401, 403, 413, 422, 429),
         },
+        tags=["Sync"],
+        summary="Upload offline changes",
         description=(
-            "Apply a batch of PUT/PATCH/DELETE operations all or nothing. 413 batch_too_large: "
-            "nothing applied; resend the same operations in smaller batches. 422: nothing "
-            "applied, the batch is stored on the server; data.index is the refused operation "
-            "when known. 422 mission_departing: copy the mission locally first, then drop the "
-            "batch and acknowledge the departure."
+            "Apply one batch of the app's local changes (PUT, PATCH and DELETE operations on"
+            " missions, map items, overlays and their links), all or nothing. Ids are the"
+            " device's own UUIDs. When two people edit the same field, the later edit wins,"
+            " field by field.\n\n"
+            "- **200:** applied. Operations that couldn't apply because of someone else's change"
+            " (for example the row was deleted) are listed in `set_aside`; they are stored on the"
+            " server, and the app should tell the user.\n"
+            "- **413 `batch_too_large`:** nothing applied; resend the same operations in smaller"
+            " batches.\n"
+            "- **422:** nothing applied; the batch is refused and stored on the server."
+            " `data.index` is the refused operation when known. Show the user `detail`.\n"
+            "- **422 `mission_departing`:** the user has lost access to the mission. Copy the"
+            " mission locally first, then drop the batch and acknowledge the departure."
         ),
     )
     def post(self, request):

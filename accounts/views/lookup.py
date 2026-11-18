@@ -16,6 +16,13 @@ class UserLookupView(ThrottledView):
     throttle_scope = "user_lookup"
 
     @extend_schema(
+        tags=["Users"],
+        summary="Look up a user",
+        description=(
+            "Find a user by their public ID, to check who it is before inviting them. Returns"
+            " only public details (public ID and callsign), never the email. Unknown, deactivated"
+            " and deleting accounts are all 404. Needs a confirmed email; rate limited."
+        ),
         responses={200: PublicUserSerializer, **error_responses(401, 403, 404, 429)},
     )
     def get(self, request, public_id):

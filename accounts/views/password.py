@@ -33,6 +33,13 @@ class ForgotPasswordView(OpenView):
     throttle_scope = "auth_code"
 
     @extend_schema(
+        tags=["Auth"],
+        summary="Forgot password",
+        description=(
+            "Email a 6-digit password reset code to this address. Always returns 204, whether or"
+            " not an account exists, so the response never reveals who has an account. Then call"
+            " Reset password with the code."
+        ),
         request=ForgotPasswordSerializer,
         responses={204: None, **error_responses(400, 429)},
     )
@@ -51,6 +58,13 @@ class ResetPasswordView(OpenView):
     throttle_scope = "auth_code"
 
     @extend_schema(
+        tags=["Auth"],
+        summary="Reset password",
+        description=(
+            "Set a new password with the code from Forgot password, and sign in on this device."
+            " Every other session is signed out. It also confirms the email and cancels a"
+            " scheduled account deletion."
+        ),
         request=ResetPasswordSerializer,
         responses={200: AuthResponseSerializer, **error_responses(400, 429)},
     )
@@ -92,6 +106,12 @@ class ChangePasswordView(ThrottledView):
     throttle_scope = "auth_code"
 
     @extend_schema(
+        tags=["Account"],
+        summary="Change password",
+        description=(
+            "Change the password, given the current one. This device stays signed in; every"
+            " other session is signed out."
+        ),
         request=ChangePasswordSerializer,
         responses={204: None, **error_responses(400, 401, 429)},
     )

@@ -49,9 +49,14 @@ class MissionEventsView(ListAPIView):
         return events
 
     @extend_schema(
+        tags=["Events"],
+        summary="Mission event log",
         description=(
-            "The mission's event log, newest first, cursor paginated. Active members only. To"
-            " catch up, send the newest event id you have seen as after_id."
+            "Everything that has happened in the mission, newest first: map items, overlays and"
+            " their links created, changed or deleted (with which fields changed), the mission"
+            " renamed, and members and invites coming and going. Each event names who did it."
+            " Active members only. Cursor paginated (`next`/`previous` links, 100 per page by"
+            " default). To catch up, send the newest event id you have seen as `after_id`."
         ),
         parameters=[
             OpenApiParameter(

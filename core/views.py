@@ -7,6 +7,12 @@ from rest_framework.response import Response
 
 
 @extend_schema(
+    tags=["Health"],
+    summary="Health check",
+    description=(
+        "Returns `ok` when the server is running and can reach the database, and 503 when the"
+        " database is unavailable. Used by the hosting platform's health check. No sign-in needed."
+    ),
     responses={
         200: inline_serializer("Health", fields={"status": serializers.CharField()}),
         503: inline_serializer("HealthError", fields={"status": serializers.CharField()}),

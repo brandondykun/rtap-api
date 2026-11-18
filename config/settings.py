@@ -310,6 +310,69 @@ UNFOLD = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "rtap API",
     "VERSION": "0.1.0",
+    "DESCRIPTION": (
+        "Backend for rtap, the offline-first tactical map app. The app works fully offline; this"
+        " API adds accounts, sharing missions with other users, and the upload side of sync.\n\n"
+        "**Auth:** send `Authorization: Bearer <access token>`. Tokens come from register, login,"
+        " refresh, confirm email, reset password and restore. Most sharing endpoints also need a"
+        " confirmed email (`403 email_not_confirmed`).\n\n"
+        "**Errors** share one shape: `{code, detail, data?}`. `code` is a stable machine-readable"
+        " value; `detail` is a human-readable message to show the user."
+    ),
+    # Sections in the docs, in this order. Each endpoint picks one with `tags=[...]`.
+    "TAGS": [
+        {"name": "Health", "description": "Is the server up and can it reach the database."},
+        {
+            "name": "Auth",
+            "description": (
+                "Sign up, sign in, keep a session alive, confirm the email address, reset a"
+                " forgotten password, and cancel a scheduled account deletion. Public endpoints"
+                " except where noted."
+            ),
+        },
+        {
+            "name": "Account",
+            "description": "The signed-in user's own profile, password and account deletion.",
+        },
+        {"name": "Users", "description": "Find another user by their public ID to invite them."},
+        {
+            "name": "Invites",
+            "description": (
+                "Invite users to a mission and answer invites. Any member can invite; the"
+                " invitee accepts or declines. Sending and accepting need sharing to be on."
+            ),
+        },
+        {
+            "name": "Members",
+            "description": (
+                "Who is in a mission, leaving it, and the owner removing members (keep a copy)"
+                " or force removing them (deleted from their device)."
+            ),
+        },
+        {
+            "name": "Departures",
+            "description": (
+                "Missions the user has lost access to (removed, or the owner deleted it) whose"
+                " local copy the device still has to make. Copy first, then acknowledge."
+            ),
+        },
+        {
+            "name": "Sync",
+            "description": (
+                "Where the app uploads its offline changes to shared missions (the PowerSync"
+                " upload queue). Downloads come through PowerSync, not this API."
+            ),
+        },
+        {
+            "name": "Events",
+            "description": (
+                "A mission's log of every change: map edits, members, invites and the mission"
+                " itself."
+            ),
+        },
+    ],
+    # Keep endpoints in URL order inside each section (register, login, refresh, ...).
+    "SORT_OPERATIONS": False,
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {

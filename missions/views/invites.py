@@ -75,6 +75,12 @@ class MissionInvitesView(ThrottledView):
         return [cls() for cls in classes]
 
     @extend_schema(
+        tags=["Invites"],
+        summary="List a mission's pending invites",
+        description=(
+            "Invites to this mission that haven't been answered yet, oldest first. Any active"
+            " member can see them. A mission the user isn't in is 404."
+        ),
         responses={200: InviteSerializer(many=True), **error_responses(401, 403, 404)},
     )
     def get(self, request, mission_id):
@@ -83,6 +89,15 @@ class MissionInvitesView(ThrottledView):
         return Response(InviteSerializer(invites, many=True).data)
 
     @extend_schema(
+        tags=["Invites"],
+        summary="Invite a user",
+        description=(
+            "Invite a user to this mission by their public ID. Any active member can invite."
+            " Refused when the user doesn't exist (`user_not_found`), is the caller, is already a"
+            " member or already invited, or when the mission has no free seats (`mission_full`;"
+            " members plus pending invites count against the site's seat cap). Needs sharing to"
+            " be on (`sharing_disabled`); rate limited."
+        ),
         request=InviteCreateSerializer,
         responses={201: InviteSerializer, **error_responses(400, 401, 403, 404, 429)},
     )
@@ -122,6 +137,12 @@ class MissionInviteDetailView(APIView):
     permission_classes = BASE_PERMISSIONS
 
     @extend_schema(
+        tags=["Invites"],
+        summary="Cancel an invite",
+        description=(
+            "Withdraw a pending invite before it is answered. Only the member who sent it or the"
+            " mission's owner can cancel (`not_mission_owner` otherwise)."
+        ),
         responses={204: None, **error_responses(401, 403, 404)},
     )
     def delete(self, request, mission_id, invite_id):
@@ -149,6 +170,12 @@ class MyInvitesView(APIView):
     permission_classes = BASE_PERMISSIONS
 
     @extend_schema(
+        tags=["Invites"],
+        summary="My invites",
+        description=(
+            "Invites waiting for the signed-in user to accept or decline, oldest first, with the"
+            " mission's name and who sent each one."
+        ),
         responses={200: InviteSerializer(many=True), **error_responses(401, 403)},
     )
     def get(self, request):
@@ -164,6 +191,13 @@ class InviteAcceptView(APIView):
     permission_classes = [*BASE_PERMISSIONS, CanShare]
 
     @extend_schema(
+        tags=["Invites"],
+        summary="Accept an invite",
+        description=(
+            "Join the mission. Returns its id; the mission then reaches the device through sync."
+            " A cancelled invite, or a mission deleted in the meantime, is 404. Needs sharing to"
+            " be on (`sharing_disabled`)."
+        ),
         request=None,
         responses={200: InviteAcceptedSerializer, **error_responses(401, 403, 404)},
     )
@@ -190,6 +224,11 @@ class InviteDeclineView(APIView):
     permission_classes = BASE_PERMISSIONS
 
     @extend_schema(
+        tags=["Invites"],
+        summary="Decline an invite",
+        description=(
+            "Turn the invite down. It is removed, and the user can be invited again later."
+        ),
         request=None,
         responses={204: None, **error_responses(401, 403, 404)},
     )
