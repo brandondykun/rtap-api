@@ -268,3 +268,56 @@ def test_user_delete_page_still_works_for_a_member(admin_client):
     response = admin_client.get(reverse("admin:accounts_user_delete", args=[owner.pk]))
     assert response.status_code == 200
     assert "cannot delete" not in response.content.decode().lower()
+
+
+def owner_with_shared_mission():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member], name="Shared Op")
+    item = add_item(mission, owner)
+    return owner, member, mission, item
+
+
+def assert_owner_gone_mission_kept(owner, member, mission, item):
+    assert not User.objects.filter(pk=owner.pk).exists()
+    mission.refresh_from_db()
+    assert mission.deleted_at is not None
+    assert MapItem.objects.filter(pk=item.pk).exists()
+    row = MissionMember.objects.get(mission=mission, user=member)
+    assert row.state == MissionMember.State.DEPARTING
+    assert MissionEvent.objects.filter(
+        mission=mission, subject="mission", action="deleted"
+    ).exists()
+
+
+def test_user_delete_post_ends_their_mission_without_losing_it(admin_client):
+    owner, member, mission, item = owner_with_shared_mission()
+    response = admin_client.post(
+        reverse("admin:accounts_user_delete", args=[owner.pk]), {"post": "yes"}
+    )
+    assert response.status_code == 302
+    assert_owner_gone_mission_kept(owner, member, mission, item)
+
+
+def test_user_changelist_delete_selected_ends_their_mission_without_losing_it(admin_client):
+    owner, member, mission, item = owner_with_shared_mission()
+    response = admin_client.post(
+        reverse("admin:accounts_user_changelist"),
+        {"action": "delete_selected", "_selected_action": [str(owner.pk)], "post": "yes"},
+    )
+    assert response.status_code == 302
+    assert_owner_gone_mission_kept(owner, member, mission, item)
+
+
+def test_mission_delete_stays_forbidden(admin_client):
+    owner, member, mission, item = owner_with_shared_mission()
+    url = reverse("admin:missions_mission_delete", args=[mission.pk])
+    assert admin_client.get(url).status_code == 403
+    assert admin_client.post(url, {"post": "yes"}).status_code == 403
+    response = admin_client.post(
+        reverse("admin:missions_mission_changelist"),
+        {"action": "delete_selected", "_selected_action": [str(mission.pk)], "post": "yes"},
+    )
+    assert response.status_code in (200, 302, 403)
+    assert Mission.objects.filter(pk=mission.pk, deleted_at__isnull=True).exists()
+    assert MapItem.objects.filter(pk=item.pk).exists()
+    assert MissionMember.objects.filter(mission=mission).count() == 2
