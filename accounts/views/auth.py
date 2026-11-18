@@ -7,7 +7,6 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import Throttled
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from accounts import codes, emails, keys, sessions
@@ -24,6 +23,7 @@ from accounts.serializers import (
 )
 from core.exceptions import ApiError
 from core.schema import error_responses
+from core.throttling import SiteScopedRateThrottle
 
 CONFIRM_EMAIL = "confirm_email"
 
@@ -37,11 +37,11 @@ class OpenView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SiteScopedRateThrottle]
 
 
 class ThrottledView(APIView):
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SiteScopedRateThrottle]
 
 
 class RegisterView(OpenView):

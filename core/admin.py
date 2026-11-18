@@ -10,6 +10,8 @@ from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import RangeDateTimeFilter
 from unfold.decorators import display
 
+from .models import SiteSettings
+
 AUTO_READONLY_FIELDS = ("id", "created_at", "updated_at")
 
 
@@ -95,3 +97,14 @@ class LogEntryAdmin(BaseAdmin):
     @display(description="Message")
     def message(self, obj):
         return obj.get_change_message()
+
+
+@admin.register(SiteSettings)
+class SiteSettingsAdmin(BaseAdmin):
+    """The single settings row: edit it, never add a second or delete it."""
+
+    def has_add_permission(self, request):
+        return not SiteSettings.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
