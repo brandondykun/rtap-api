@@ -151,3 +151,26 @@ def test_member_purge_keeps_items():
     item.refresh_from_db()
     assert item.created_by == pid
     assert not MissionMember.objects.filter(mission=mission, user_id=a.pk).exists()
+
+
+def test_purge_of_last_departing_member_hard_deletes_mission():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    add_item(mission, a.public_id)
+    end_mission(mission)
+    assert Mission.objects.filter(pk=mission.pk).exists()
+    assert purge(a) is True
+    assert not Mission.objects.filter(pk=mission.pk).exists()
+    assert not MapItem.objects.exists()
+
+
+def test_purge_of_one_of_two_departing_members_keeps_mission():
+    owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(owner, members=[a, b])
+    item = add_item(mission, a.public_id)
+    end_mission(mission)
+    assert purge(a) is True
+    mission.refresh_from_db()
+    assert mission.deleted_at is not None
+    assert MapItem.objects.filter(pk=item.pk).exists()
+    assert MissionMember.objects.get(mission=mission).user_id == b.pk
