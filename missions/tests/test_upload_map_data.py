@@ -605,3 +605,170 @@ def test_duplicate_link_id_is_an_alias_of_the_existing_link():
     for link_id in (dup_id, first_id):
         assert upload(client, [op("DELETE", "map_item_overlays", link_id)]).status_code == 200
     assert deleted.count() == 1
+
+
+def make_item(mission, name=None, t=1):
+    return MapItem.objects.create(
+        id=uuid.uuid4(), mission=mission, kind="point", geometry="{}", name=name,
+        created_by="x", updated_by="x", created_at=t, updated_at=t,
+    )  # fmt: skip
+
+
+def test_put_of_deleted_item_is_set_aside():
+    a, b = make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(a, members=[b])
+    item = make_item(mission)
+    assert upload(client_for(b), [op("DELETE", "map_items", item.id)]).status_code == 200
+
+    overlay_id = uuid.uuid4()
+    operations = [
+        op("PUT", "map_items", item.id, item_data(mission)),
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+    ]
+    res = upload(client_for(a), operations)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "row_deleted"}]}
+    assert not MapItem.objects.filter(pk=item.id).exists()
+    assert Overlay.objects.filter(pk=overlay_id).exists()
+    stored = SetAsideOperation.objects.get()
+    assert (stored.reason, stored.mission_id) == ("row_deleted", mission.id)
+
+
+def test_put_of_deleted_overlay_and_link_are_set_aside():
+    a, b = make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(a, members=[b])
+    item = make_item(mission)
+    overlay_id, link_id = uuid.uuid4(), uuid.uuid4()
+    setup = [
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+        op("PUT", "map_item_overlays", link_id, link_data(mission, item.id, overlay_id)),
+    ]
+    assert upload(client_for(a), setup).status_code == 200
+    # The link goes first so the overlay's DELETE doesn't cascade it.
+    deletes = [op("DELETE", "map_item_overlays", link_id), op("DELETE", "overlays", overlay_id)]
+    assert upload(client_for(b), deletes).status_code == 200
+
+    res = upload(client_for(a), [setup[1], setup[0]])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {
+        "set_aside": [{"index": 0, "reason": "row_deleted"}, {"index": 1, "reason": "row_deleted"}]
+    }
+    assert not Overlay.objects.exists()
+    assert not MapItemOverlay.objects.exists()
+    stored = SetAsideOperation.objects.all()
+    assert {(s.reason, s.mission_id) for s in stored} == {("row_deleted", mission.id)}
+    assert stored.count() == 2
+
+
+def test_put_of_deleted_alias_id_is_set_aside():
+    from missions.models import MapItemOverlayAlias
+
+    a, b = make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(a, members=[b])
+    item = make_item(mission)
+    overlay_id, link_id, alias_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    pair = link_data(mission, item.id, overlay_id)
+    setup = [
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+        op("PUT", "map_item_overlays", link_id, pair),
+    ]
+    assert upload(client_for(a), setup).status_code == 200
+    alias = [op("PUT", "map_item_overlays", alias_id, pair)]
+    assert upload(client_for(b), alias).status_code == 200
+    assert MapItemOverlayAlias.objects.filter(pk=alias_id).exists()
+    assert upload(client_for(a), [op("DELETE", "map_item_overlays", link_id)]).status_code == 200
+
+    res = upload(client_for(b), alias)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "row_deleted"}]}
+    assert not MapItemOverlay.objects.exists()
+    assert SetAsideOperation.objects.get().mission_id == mission.id
+
+
+def test_delete_then_put_same_batch():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item = make_item(mission)
+    operations = [
+        op("DELETE", "map_items", item.id),
+        op("PUT", "map_items", item.id, item_data(mission)),
+    ]
+    res = upload(client_for(owner), operations)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": [{"index": 1, "reason": "row_deleted"}]}
+    assert not MapItem.objects.filter(pk=item.id).exists()
+
+
+def test_departing_put_of_deleted_row_gets_mission_departing():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    item = make_item(mission)
+    assert upload(client_for(owner), [op("DELETE", "map_items", item.id)]).status_code == 200
+    remove_member(mission, MissionMember.objects.get(user=member), force=False)
+    res = upload(client_for(member), [op("PUT", "map_items", item.id, item_data(mission))])
+    refused(res, "mission_departing")
+
+
+def test_owner_other_device_child_delete_on_soft_deleted_mission_is_set_aside():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    item, other = make_item(mission), make_item(mission)
+    remove_member(mission, MissionMember.objects.get(user=member), force=False)
+    end_mission(mission)
+    mission.refresh_from_db()
+    assert mission.deleted_at is not None
+
+    operations = [
+        op("DELETE", "map_items", item.id),
+        op("PATCH", "map_items", other.id, {"name": "Late", "updated_at": now_ms()}),
+    ]
+    res = upload(client_for(owner), operations)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {
+        "set_aside": [
+            {"index": 0, "reason": "mission_deleted"},
+            {"index": 1, "reason": "mission_deleted"},
+        ]
+    }
+    assert MapItem.objects.filter(pk__in=[item.id, other.id]).count() == 2
+    assert {s.mission_id for s in SetAsideOperation.objects.all()} == {mission.id}
+
+
+def test_concurrent_create_applies_as_edit(monkeypatch):
+    from missions.upload import ChildHandler, MapItemHandler
+
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item = make_item(mission, name="Old", t=1000)
+    calls = []
+
+    def locked(self, id):
+        calls.append(id)
+        if len(calls) == 1:
+            return None, None  # another upload inserts the row after this read
+        return ChildHandler._locked(self, id)
+
+    monkeypatch.setattr(MapItemHandler, "_locked", locked)
+    data = item_data(mission, t=now_ms(), name="New")
+    res = upload(client_for(owner), [op("PUT", "map_items", item.id, data)])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+    item.refresh_from_db()
+    assert item.name == "New"
+    assert MapItem.objects.count() == 1
+
+
+def test_pruned_id_put_creates():
+    from missions.models import DeletedRow
+
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item = make_item(mission)
+    assert upload(client_for(owner), [op("DELETE", "map_items", item.id)]).status_code == 200
+    DeletedRow.objects.filter(pk=item.id).delete()  # pruned after the retention period
+
+    # The accepted risk: once pruned, a very late PUT brings the row back.
+    res = upload(client_for(owner), [op("PUT", "map_items", item.id, item_data(mission))])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+    assert MapItem.objects.filter(pk=item.id).exists()

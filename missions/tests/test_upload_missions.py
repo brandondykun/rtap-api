@@ -447,3 +447,42 @@ def test_owners_other_device_edit_of_deleted_mission_is_set_aside():
     # Anyone else still gets forbidden.
     res = upload(client_for(make_user("s@x.com")), [ops[0]])
     assert res.json()["code"] == "forbidden_operation"
+
+
+def test_put_of_fully_deleted_mission_is_set_aside():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    assert upload(client, [delete("missions", mission.id)]).status_code == 200
+    assert not Mission.objects.filter(pk=mission.id).exists()
+
+    res = upload(client, [put(mission.id, "Back")])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "row_deleted"}]}
+    assert not Mission.objects.exists()
+    stored = SetAsideOperation.objects.get()
+    assert (stored.reason, stored.mission_id) == ("row_deleted", mission.id)
+
+
+def test_concurrent_mission_create_applies_as_edit(monkeypatch):
+    from missions import upload as upload_module
+
+    owner = make_user("o@x.com")
+    mission = make_mission(owner, name="Old")
+    real = upload_module.lock_mission
+    calls = []
+
+    def lock(mission_id):
+        calls.append(mission_id)
+        if len(calls) == 1:
+            return None  # another upload inserts the mission after this read
+        return real(mission_id)
+
+    monkeypatch.setattr(upload_module, "lock_mission", lock)
+    res = upload(client_for(owner), [put(mission.id, "New", t=mission.updated_at + 1)])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+    mission.refresh_from_db()
+    assert mission.name == "New"
+    assert Mission.objects.count() == 1
+    assert MissionMember.objects.filter(mission=mission).count() == 1

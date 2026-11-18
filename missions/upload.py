@@ -12,12 +12,12 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
 
-from . import events
+from . import deleted_rows, events
 from .field_times import apply_fields, edit_time
 from .lifecycle import end_mission
 from .models import (
@@ -216,6 +216,11 @@ class MissionHandler(TableHandler):
         return {name: data[name] for name in self.fields if name in data}
 
     def put(self, ctx, index, id, data):
+        self._put(ctx, index, id, data, retry=True)
+
+    def _put(self, ctx, index, id, data, *, retry: bool):
+        """`retry`: a create that loses a race with a concurrent insert is re-run once as an
+        edit of the row that now exists."""
         mission = lock_mission(id)
         if mission is not None:
             if is_departing(ctx.user, mission):
@@ -229,6 +234,9 @@ class MissionHandler(TableHandler):
         values = validated(index, MissionDataSerializer, data, partial=False)
         at = edit_time(values, ctx.now_ms)
         if mission is None:
+            if deleted_rows.find(id) is not None:
+                ctx.set_aside_operation(index, ROW_DELETED, id)
+                return
             mission = Mission(
                 id=id,
                 owner=ctx.user,
@@ -236,7 +244,14 @@ class MissionHandler(TableHandler):
                 created_at=values["created_at"],
             )
             written = apply_fields(mission, self._values(values), at)
-            mission.save(force_insert=True)
+            try:
+                with transaction.atomic():
+                    mission.save(force_insert=True)
+            except IntegrityError:
+                if not retry:
+                    raise
+                self._put(ctx, index, id, data, retry=False)
+                return
             MissionMember.objects.create(mission=mission, user=ctx.user)
             self.log_write(ctx, mission, mission, events.CREATED, at, written)
             return
@@ -294,9 +309,9 @@ class ChildHandler(TableHandler):
 
     Every operation locks the row's mission, then (re)reads the row. Checks run in this order:
     a row in another mission than the operation says → forbidden; departing → mission_departing
-    (before any deleted-mission handling, so the device copies the mission); mission gone, or
-    soft deleted and the user is its owner → set aside; not an active member → forbidden; then
-    the data is validated."""
+    (before any deleted-mission handling, so the device copies the mission); a PUT of a deleted
+    id → set aside (row_deleted, so deletes stay final); mission gone, or soft deleted and the
+    user is its owner → set aside; not an active member → forbidden; then the data is validated."""
 
     model: type
     data_serializer: type
@@ -333,6 +348,11 @@ class ChildHandler(TableHandler):
             raise forbidden(index, "A row can't move to another mission.")
 
     def put(self, ctx, index, id, data):
+        self._put(ctx, index, id, data, retry=True)
+
+    def _put(self, ctx, index, id, data, *, retry: bool):
+        """`retry`: a create that loses a race with a concurrent insert is re-run once as an
+        edit of the row that now exists."""
         row, mission = self._locked(id)
         if row is not None:
             claimed = _uuid(data.get("mission_id"))
@@ -350,12 +370,21 @@ class ChildHandler(TableHandler):
         if mission is not None and is_departing(ctx.user, mission):
             raise departing(index)
         values = validated(index, self.data_serializer, data, partial=False)
+        gone = deleted_rows.find(id)
+        if gone is not None:
+            ctx.set_aside_operation(index, ROW_DELETED, gone.mission_id)
+            return
         if mission is None or mission.deleted_at is not None:
             ctx.set_aside_operation(index, MISSION_DELETED, values["mission_id"])
             return
         if not is_active_member(ctx.user, mission):
             raise forbidden(index)
-        self.create(ctx, index, id, mission, values)
+        try:
+            self.create(ctx, index, id, mission, values)
+        except IntegrityError:
+            if not retry:
+                raise
+            self._put(ctx, index, id, data, retry=False)
 
     def _set_aside_for_owner(self, ctx, index, mission, data, *, partial: bool) -> bool:
         """Set aside an edit by the owner of a soft-deleted mission (departing checked first)."""
@@ -366,13 +395,16 @@ class ChildHandler(TableHandler):
         return True
 
     def create(self, ctx: Context, index: int, id, mission: Mission, values: dict) -> None:
+        """Insert the row. A concurrent insert of the same id raises IntegrityError, with the
+        insert rolled back to its savepoint."""
         row = self.model(id=id, mission=mission, created_at=values["created_at"])
         row.created_by = ctx.user.public_id
         if self.stamps_updated_by:
             row.updated_by = ctx.user.public_id
         at = edit_time(values, ctx.now_ms)
         written = apply_fields(row, self._values(values), at)
-        row.save(force_insert=True)
+        with transaction.atomic():
+            row.save(force_insert=True)
         self.log_write(ctx, mission, row, events.CREATED, at, written)
 
     def patch(self, ctx, index, id, data):
@@ -394,6 +426,9 @@ class ChildHandler(TableHandler):
             return  # already gone: a retry, or another member deleted it
         if mission.pk in ctx.kept_missions:
             return  # the owner is deleting the mission; departing members must get it whole
+        if not is_departing(ctx.user, mission) and is_owner_of_deleted(ctx.user, mission):
+            ctx.set_aside_operation(index, MISSION_DELETED, mission.pk)
+            return
         require_member(ctx, index, mission)
         at = delete_time(data, ctx.now_ms)
         link_handler = HANDLERS[MapItemOverlayHandler.table]
@@ -501,15 +536,17 @@ class MapItemOverlayHandler(ChildHandler):
         if existing is not None:
             # The same pair under another id (two members linked it): already there. Keep this
             # id so the device's later DELETE of it removes the link. Nothing changed: no event.
-            MapItemOverlayAlias.objects.create(id=id, link=existing)
+            with transaction.atomic():
+                MapItemOverlayAlias.objects.create(id=id, link=existing)
             return
-        link = MapItemOverlay.objects.create(
-            id=id,
-            mission=mission,
-            map_item=item,
-            overlay=overlay,
-            created_at=values["created_at"],
-        )
+        with transaction.atomic():
+            link = MapItemOverlay.objects.create(
+                id=id,
+                mission=mission,
+                map_item=item,
+                overlay=overlay,
+                created_at=values["created_at"],
+            )
         at = edit_time(values, ctx.now_ms)  # a link's edit time is its created_at
         linked = {column: str(getattr(link, column)) for column in self.link_columns}
         self.log(ctx, mission, link, events.CREATED, at, self.link_columns, linked)
