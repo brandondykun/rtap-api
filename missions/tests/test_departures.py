@@ -1,0 +1,153 @@
+import uuid
+
+import pytest
+from django.utils import timezone
+
+from accounts.lifecycle import purge
+from missions.lifecycle import end_mission
+from missions.models import MapItem, Mission, MissionInvite, MissionMember
+
+from .conftest import client_for, make_mission, make_user
+
+pytestmark = pytest.mark.django_db
+
+
+def add_item(mission, created_by):
+    return MapItem.objects.create(
+        id=uuid.uuid4(),
+        mission=mission,
+        kind="point",
+        geometry="{}",
+        created_by=created_by,
+        updated_by=created_by,
+        created_at=1,
+        updated_at=1,
+    )
+
+
+def ack(user, mission):
+    return client_for(user).post(f"/api/v1/departures/{mission.id}/ack/")
+
+
+def test_end_mission_with_members():
+    owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(owner, members=[a, b])
+    item = add_item(mission, owner.public_id)
+    MissionInvite.objects.create(mission=mission, invited_user=make_user("i@x.com"), invited_by=a)
+    end_mission(mission)
+    mission.refresh_from_db()
+    assert mission.deleted_at is not None
+    assert MapItem.objects.filter(pk=item.pk).exists()
+    assert not MissionInvite.objects.filter(mission=mission).exists()
+    assert not MissionMember.objects.filter(mission=mission, user=owner).exists()
+    rows = MissionMember.objects.filter(mission=mission)
+    assert {r.state for r in rows} == {"departing"}
+    assert {r.departure_reason for r in rows} == {"mission_deleted"}
+    assert all(r.departed_at for r in rows)
+    assert client_for(a).get(f"/api/v1/missions/{mission.id}/members/").status_code == 404
+    departures = client_for(a).get("/api/v1/departures/").json()
+    assert [d["reason"] for d in departures] == ["mission_deleted"]
+
+
+def test_end_mission_alone():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    add_item(mission, owner.public_id)
+    end_mission(mission)
+    assert not Mission.objects.filter(pk=mission.pk).exists()
+    assert not MapItem.objects.exists()
+
+
+def test_end_mission_keeps_earlier_departure_reason():
+    owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(owner, members=[a, b])
+    MissionMember.objects.filter(user=a).update(
+        state="departing", departure_reason="removed", departed_at=timezone.now()
+    )
+    end_mission(mission)
+    assert MissionMember.objects.get(user=a).departure_reason == "removed"
+    assert MissionMember.objects.get(user=b).departure_reason == "mission_deleted"
+
+
+def test_end_mission_with_only_departing_member_soft_deletes():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    MissionMember.objects.filter(user=a).update(
+        state="departing", departure_reason="removed", departed_at=timezone.now()
+    )
+    end_mission(mission)
+    mission.refresh_from_db()
+    assert mission.deleted_at is not None
+    assert MissionMember.objects.filter(user=a).exists()
+
+
+def test_last_ack_hard_deletes():
+    owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(owner, members=[a, b])
+    add_item(mission, a.public_id)
+    end_mission(mission)
+    assert ack(a, mission).status_code == 204
+    assert Mission.objects.filter(pk=mission.pk).exists()
+    assert ack(b, mission).status_code == 204
+    assert not Mission.objects.filter(pk=mission.pk).exists()
+    assert not MapItem.objects.exists()
+
+
+def test_ack_is_idempotent():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    client_for(owner).post(
+        f"/api/v1/missions/{mission.id}/members/{a.public_id}/remove/", {}, format="json"
+    )
+    assert ack(a, mission).status_code == 204
+    assert ack(a, mission).status_code == 204
+    assert ack(a, make_mission(owner)).status_code == 204  # never a member
+
+
+def test_ack_of_active_membership_is_a_no_op():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    assert ack(a, mission).status_code == 204
+    assert MissionMember.objects.get(user=a).state == "active"
+
+
+def test_late_ack_after_rejoin():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    owner_client = client_for(owner)
+    owner_client.post(
+        f"/api/v1/missions/{mission.id}/members/{a.public_id}/remove/", {}, format="json"
+    )
+    invite = MissionInvite.objects.create(mission=mission, invited_user=a, invited_by=owner)
+    assert client_for(a).post(f"/api/v1/invites/{invite.id}/accept/").status_code == 200
+    assert ack(a, mission).status_code == 204
+    row = MissionMember.objects.get(mission=mission, user=a)
+    assert row.state == "active"
+
+
+def test_owner_purge_ends_missions():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    alone = make_mission(owner, name="Solo")
+    add_item(mission, owner.public_id)
+    assert purge(owner) is True
+    mission.refresh_from_db()
+    assert mission.deleted_at is not None
+    assert mission.owner is None
+    assert MapItem.objects.filter(mission=mission).exists()
+    row = MissionMember.objects.get(mission=mission)
+    assert row.user_id == a.pk
+    assert row.state == "departing"
+    assert row.departure_reason == "mission_deleted"
+    assert not Mission.objects.filter(pk=alone.pk).exists()
+
+
+def test_member_purge_keeps_items():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    pid = a.public_id
+    item = add_item(mission, pid)
+    assert purge(a) is True
+    item.refresh_from_db()
+    assert item.created_by == pid
+    assert not MissionMember.objects.filter(mission=mission, user_id=a.pk).exists()

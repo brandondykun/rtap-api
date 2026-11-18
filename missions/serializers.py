@@ -33,3 +33,24 @@ class InviteSerializer(serializers.ModelSerializer):
 
 class InviteAcceptedSerializer(serializers.Serializer):
     mission_id = serializers.UUIDField()
+
+
+class MemberSerializer(serializers.Serializer):
+    public_id = serializers.CharField()
+    preferred_callsign = serializers.CharField()
+    joined_at = serializers.DateTimeField()
+    is_owner = serializers.BooleanField()
+
+
+class RemoveMemberSerializer(serializers.Serializer):
+    force = serializers.BooleanField(
+        default=False,
+        help_text="Delete the membership at once instead of letting the device copy the mission.",
+    )
+
+
+class DepartureSerializer(serializers.Serializer):
+    mission_id = serializers.UUIDField()
+    mission_name = serializers.CharField()
+    reason = serializers.ChoiceField(choices=MissionMember.Reason.choices)
+    departed_at = serializers.DateTimeField()

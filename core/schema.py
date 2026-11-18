@@ -31,6 +31,7 @@ ERROR_CODES = (
     "already_member",
     "already_invited",
     "mission_full",
+    "owner_cannot_leave",
     # Raised by DRF itself for malformed requests
     "not_found",
     "method_not_allowed",

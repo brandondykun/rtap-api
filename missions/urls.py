@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import invites
+from .views import departures, invites, members
 
 urlpatterns = [
     path(
@@ -21,5 +21,26 @@ urlpatterns = [
         "invites/<uuid:invite_id>/decline/",
         invites.InviteDeclineView.as_view(),
         name="invite-decline",
+    ),
+    path(
+        "missions/<uuid:mission_id>/members/",
+        members.MissionMembersView.as_view(),
+        name="mission-members",
+    ),
+    path(
+        "missions/<uuid:mission_id>/leave/",
+        members.MissionLeaveView.as_view(),
+        name="mission-leave",
+    ),
+    path(
+        "missions/<uuid:mission_id>/members/<str:public_id>/remove/",
+        members.MissionMemberRemoveView.as_view(),
+        name="mission-member-remove",
+    ),
+    path("departures/", departures.MyDeparturesView.as_view(), name="my-departures"),
+    path(
+        "departures/<uuid:mission_id>/ack/",
+        departures.DepartureAckView.as_view(),
+        name="departure-ack",
     ),
 ]
