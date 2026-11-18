@@ -261,3 +261,30 @@ def test_patch_data_schema_has_no_required_fields():
         "MissionPatchOperationRequest",
         "MissionDeleteOperationRequest",
     } <= variants
+
+
+def test_set_aside_reason_is_an_enum():
+    from drf_spectacular.generators import SchemaGenerator
+
+    from missions.upload_serializers import SET_ASIDE_REASONS
+
+    assert set(SET_ASIDE_REASONS) == {"row_deleted", "mission_deleted", "linked_row_deleted"}
+    schemas = SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
+    ref = schemas["SetAside"]["properties"]["reason"]
+    target = ref["allOf"][0]["$ref"] if "allOf" in ref else ref["$ref"]
+    enum = schemas[target.rsplit("/", 1)[1]]
+    assert set(enum["enum"]) == set(SET_ASIDE_REASONS)
+
+
+def test_delete_operations_take_optional_updated_at():
+    from drf_spectacular.generators import SchemaGenerator
+
+    schemas = SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
+    for prefix in ("Mission", "MapItem", "Overlay", "MapItemOverlay"):
+        operation = schemas[f"{prefix}DeleteOperationRequest"]
+        assert "data" not in operation["required"]
+        data = operation["properties"]["data"]
+        target = data["allOf"][0]["$ref"] if "allOf" in data else data["$ref"]
+        data_schema = schemas[target.rsplit("/", 1)[1]]
+        assert set(data_schema["properties"]) == {"updated_at"}
+        assert "required" not in data_schema

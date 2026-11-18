@@ -12,6 +12,12 @@ from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema_seri
 from rest_framework import serializers
 
 OPS = ("PUT", "PATCH", "DELETE")
+
+# Set-aside reasons (the device shows the user why an edit didn't land).
+ROW_DELETED = "row_deleted"  # the row the operation edits is gone
+MISSION_DELETED = "mission_deleted"  # its mission is gone (or soft deleted: the owner's edits)
+LINKED_ROW_DELETED = "linked_row_deleted"  # a link's item or overlay is gone
+SET_ASIDE_REASONS = (ROW_DELETED, MISSION_DELETED, LINKED_ROW_DELETED)
 BIGINT_MAX = 2**63 - 1
 INT_MIN, INT_MAX = -(2**31), 2**31 - 1
 
@@ -100,13 +106,24 @@ def _operation(table: str, op: str, component: str, data=None):
     )
 
 
+@extend_schema_serializer(component_name="DeleteData")
+class DeleteDataSerializer(serializers.Serializer):
+    """A DELETE's optional data: only its edit time is read (anything else is ignored)."""
+
+    updated_at = millis(
+        required=False, help_text="Client time in ms of the delete; the server's clock if absent."
+    )
+
+
 def table_operations(table: str, prefix: str, put_data, patch_data) -> list:
     """The schema of a table's operations: one component per op, so a PATCH's data has no
     required columns while a PUT's has. `put_data`/`patch_data` are serializer instances."""
     return [
         _operation(table, "PUT", f"{prefix}PutOperation", put_data),
         _operation(table, "PATCH", f"{prefix}PatchOperation", patch_data),
-        _operation(table, "DELETE", f"{prefix}DeleteOperation"),
+        _operation(
+            table, "DELETE", f"{prefix}DeleteOperation", DeleteDataSerializer(required=False)
+        ),
     ]
 
 
@@ -203,7 +220,13 @@ class UploadSerializer(serializers.Serializer):
 
 class SetAsideSerializer(serializers.Serializer):
     index = serializers.IntegerField(help_text="The operation's position in the batch.")
-    reason = serializers.CharField(help_text="Why it wasn't applied, e.g. row_deleted.")
+    reason = serializers.ChoiceField(
+        choices=SET_ASIDE_REASONS,
+        help_text=(
+            "Why it wasn't applied: row_deleted (the row is gone), mission_deleted (its mission"
+            " is gone, or you deleted it), linked_row_deleted (a link's item or overlay is gone)."
+        ),
+    )
 
 
 class UploadResponseSerializer(serializers.Serializer):

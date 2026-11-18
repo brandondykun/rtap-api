@@ -30,17 +30,15 @@ from .models import (
     SetAsideOperation,
 )
 from .upload_serializers import (
+    LINKED_ROW_DELETED,
+    MISSION_DELETED,
+    ROW_DELETED,
     MapItemDataSerializer,
     MapItemOverlayDataSerializer,
     MissionDataSerializer,
     OperationEnvelopeSerializer,
     OverlayDataSerializer,
 )
-
-# Set-aside reasons (the device shows the user why an edit didn't land).
-ROW_DELETED = "row_deleted"  # the row the operation edits is gone
-MISSION_DELETED = "mission_deleted"  # the mission a new row would go in is gone
-LINKED_ROW_DELETED = "linked_row_deleted"  # a link's item or overlay is gone
 
 # The mission columns only its owner may change (a member's PATCH may only touch updated_at).
 # Unknown keys (newer app versions) are ignored, so they never make a PATCH owner-only.
