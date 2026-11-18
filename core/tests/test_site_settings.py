@@ -13,6 +13,10 @@ def test_defaults_without_row(db):
     assert settings.sharing_enabled is True
 
 
+def test_retention_default(db):
+    assert get_site_settings().deleted_ids_retention_days == 365
+
+
 def test_save_clears_cache(db):
     assert get_site_settings().max_mission_seats == 50
     SiteSettings(max_mission_seats=7).save()
@@ -26,6 +30,7 @@ def test_save_clears_cache(db):
         ("max_upload_operations", 9_999),
         ("max_upload_bytes", 1_000),
         ("rate_auth_login", "lots"),
+        ("deleted_ids_retention_days", 179),
     ],
 )
 def test_floors(db, field, value):

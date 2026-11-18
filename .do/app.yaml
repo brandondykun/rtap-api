@@ -94,7 +94,7 @@ jobs:
         scope: RUN_TIME
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
-  # Daily: permanently delete accounts whose deletion window has passed.
+  # Daily: purge deleted accounts, then prune old deleted-row ids.
   - name: purge-deleted-accounts
     kind: SCHEDULED
     schedule:
@@ -105,7 +105,7 @@ jobs:
     github:
       repo: OWNER/rtap-api
       branch: main
-    run_command: python manage.py purge_deleted_accounts
+    run_command: sh -c "python manage.py purge_deleted_accounts; a=$?; python manage.py prune_deleted_rows; b=$?; [ $a -eq 0 ] && [ $b -eq 0 ]"
     envs:
       - key: DJANGO_SECRET_KEY
         type: SECRET

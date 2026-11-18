@@ -1,5 +1,9 @@
 """Remembers the ids of deleted shared rows so a late upload can't bring them back."""
 
+from datetime import timedelta
+
+from django.utils import timezone
+
 from .models import (
     DeletedRow,
     MapItem,
@@ -32,3 +36,10 @@ def collapse_mission(mission_id) -> None:
 
 def find(id) -> DeletedRow | None:
     return DeletedRow.objects.filter(pk=id).first()
+
+
+def prune(retention_days: int) -> int:
+    """Delete entries older than the retention limit; returns how many went."""
+    cutoff = timezone.now() - timedelta(days=retention_days)
+    deleted, _ = DeletedRow.objects.filter(deleted_at__lt=cutoff).delete()
+    return deleted

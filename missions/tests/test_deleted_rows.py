@@ -1,8 +1,13 @@
 import uuid
+from datetime import timedelta
+from io import StringIO
 
 import pytest
+from django.core.management import call_command
+from django.utils import timezone
 
 from accounts.models import User
+from core.models import SiteSettings
 from missions import deleted_rows
 from missions.lifecycle import acknowledge_departure, end_mission
 from missions.models import (
@@ -137,3 +142,28 @@ def test_refused_batch_rolls_back_entry():
     assert res.status_code == 422, res.json()
     assert not DeletedRow.objects.filter(id=item_id).exists()
     assert MapItem.objects.filter(pk=item_id).exists()
+
+
+def make_entry(age: timedelta) -> DeletedRow:
+    return DeletedRow.objects.create(
+        id=uuid.uuid4(), table="map_items", mission_id=uuid.uuid4(), deleted_at=timezone.now() - age
+    )
+
+
+def test_prune_removes_only_old_entries():
+    old = make_entry(timedelta(days=400))
+    edge = make_entry(timedelta(days=365) - timedelta(seconds=1))
+    recent = make_entry(timedelta(days=10))
+    assert deleted_rows.prune(365) == 1
+    assert set(DeletedRow.objects.values_list("pk", flat=True)) == {edge.pk, recent.pk}
+    assert not DeletedRow.objects.filter(pk=old.pk).exists()
+
+
+def test_prune_command_uses_site_setting():
+    SiteSettings(deleted_ids_retention_days=200).save()
+    make_entry(timedelta(days=250))
+    kept = make_entry(timedelta(days=150))
+    out = StringIO()
+    call_command("prune_deleted_rows", stdout=out)
+    assert list(DeletedRow.objects.values_list("pk", flat=True)) == [kept.pk]
+    assert "Pruned 1 deleted ids." in out.getvalue()

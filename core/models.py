@@ -9,6 +9,8 @@ SITE_SETTINGS_CACHE_KEY = "site_settings"
 DEFAULT_MAX_UPLOAD_OPERATIONS = 10_000
 DEFAULT_MAX_UPLOAD_BYTES = 10_485_760
 MIN_MISSION_SEATS = 2
+DEFAULT_DELETED_IDS_RETENTION_DAYS = 365
+MIN_DELETED_IDS_RETENTION_DAYS = 180
 
 # The rate strings DRF's SimpleRateThrottle parses: "<count>/<period>" (it reads the first letter).
 RATE_PATTERN = re.compile(r"^[1-9]\d*/(s|sec|second|m|min|minute|h|hour|d|day)$")
@@ -46,6 +48,11 @@ class SiteSettings(models.Model):
         default=DEFAULT_MAX_UPLOAD_BYTES,
         help_text="Bytes per upload. Can only be raised above the default.",
     )
+    deleted_ids_retention_days = models.PositiveIntegerField(
+        default=DEFAULT_DELETED_IDS_RETENTION_DAYS,
+        help_text="Days a deleted row's id is kept so a late upload can't bring the row back. "
+        "At least 180.",
+    )
     rate_mission_invite = rate_field("30/hour")
     rate_sync_upload = rate_field("600/min")
     rate_user_lookup = rate_field("30/min")
@@ -74,5 +81,7 @@ class SiteSettings(models.Model):
             errors["max_upload_operations"] = f"At least {DEFAULT_MAX_UPLOAD_OPERATIONS:,}."
         if self.max_upload_bytes < DEFAULT_MAX_UPLOAD_BYTES:
             errors["max_upload_bytes"] = f"At least {DEFAULT_MAX_UPLOAD_BYTES:,}."
+        if self.deleted_ids_retention_days < MIN_DELETED_IDS_RETENTION_DAYS:
+            errors["deleted_ids_retention_days"] = f"At least {MIN_DELETED_IDS_RETENTION_DAYS}."
         if errors:
             raise ValidationError(errors)
