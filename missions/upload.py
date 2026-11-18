@@ -12,7 +12,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from django.db import transaction
+from django.db import models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
@@ -28,10 +28,18 @@ from .models import (
     RefusedUpload,
     SetAsideOperation,
 )
-from .upload_serializers import MissionDataSerializer, OperationEnvelopeSerializer
+from .upload_serializers import (
+    MapItemDataSerializer,
+    MapItemOverlayDataSerializer,
+    MissionDataSerializer,
+    OperationEnvelopeSerializer,
+    OverlayDataSerializer,
+)
 
 # Set-aside reasons (the device shows the user why an edit didn't land).
-ROW_DELETED = "row_deleted"
+ROW_DELETED = "row_deleted"  # the row the operation edits is gone
+MISSION_DELETED = "mission_deleted"  # the mission a new row would go in is gone
+LINKED_ROW_DELETED = "linked_row_deleted"  # a link's item or overlay is gone
 
 # Never taken from the client: the server stamps them with the acting user's public ID.
 SERVER_STAMPS = frozenset({"created_by", "updated_by"})
@@ -218,19 +226,98 @@ class MissionHandler(TableHandler):
         end_mission(mission)
 
 
+def _uuid(value) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 class ChildHandler(TableHandler):
-    """A row that belongs to a mission (items, overlays, overlay links)."""
+    """A row that belongs to a mission (items, overlays, overlay links).
+
+    Every operation locks the row's mission, then (re)reads the row. Checks run in this order:
+    a row in another mission than the operation says → forbidden; departing → mission_departing
+    (before any deleted-mission handling, so the device copies the mission); mission gone →
+    set aside; not an active member → forbidden; then the data is validated."""
 
     model: type
+    data_serializer: type
+    # Columns written field by field (latest edit wins). mission_id and created_at never change
+    # once a row exists; created_by/updated_by are stamped by the server.
+    fields: tuple[str, ...]
+    stamps_updated_by = True
 
-    def delete(self, ctx, index, id, data):
+    def _locked(self, id) -> tuple[models.Model | None, Mission | None]:
+        """The row and its locked mission, or (None, None) when the row doesn't exist."""
         mission_id = self.model.objects.filter(pk=id).values_list("mission_id", flat=True).first()
         if mission_id is None:
-            return  # already gone: a retry, or another member deleted it
+            return None, None
         mission = lock_mission(mission_id)
         row = self.model.objects.filter(pk=id).first()
         if mission is None or row is None:
+            return None, None
+        return row, mission
+
+    def _values(self, values: dict) -> dict:
+        return {name: values[name] for name in self.fields if name in values}
+
+    def _write(self, ctx: Context, row, values: dict) -> None:
+        if apply_fields(row, self._values(values), edit_time(values, ctx.now_ms)):
+            if self.stamps_updated_by:
+                row.updated_by = ctx.user.public_id
+            row.save()
+
+    def _check_unchanged(self, index: int, row, values: dict) -> None:
+        if "mission_id" in values and values["mission_id"] != row.mission_id:
+            raise forbidden(index, "A row can't move to another mission.")
+
+    def put(self, ctx, index, id, data):
+        row, mission = self._locked(id)
+        if row is not None:
+            claimed = _uuid(data.get("mission_id"))
+            if claimed is not None and claimed != row.mission_id:
+                raise forbidden(index, "A row can't move to another mission.")
+            require_member(ctx, index, mission)
+            values = validated(index, self.data_serializer, data, partial=False)
+            self._check_unchanged(index, row, values)
+            self._write(ctx, row, values)
             return
+        claimed = _uuid(data.get("mission_id"))
+        mission = lock_mission(claimed) if claimed is not None else None
+        if mission is not None and is_departing(ctx.user, mission):
+            raise departing(index)
+        values = validated(index, self.data_serializer, data, partial=False)
+        if mission is None or mission.deleted_at is not None:
+            ctx.set_aside_operation(index, MISSION_DELETED, values["mission_id"])
+            return
+        if not is_active_member(ctx.user, mission):
+            raise forbidden(index)
+        self.create(ctx, index, id, mission, values)
+
+    def create(self, ctx: Context, index: int, id, mission: Mission, values: dict) -> None:
+        row = self.model(id=id, mission=mission, created_at=values["created_at"])
+        row.created_by = ctx.user.public_id
+        if self.stamps_updated_by:
+            row.updated_by = ctx.user.public_id
+        apply_fields(row, self._values(values), edit_time(values, ctx.now_ms))
+        row.save(force_insert=True)
+
+    def patch(self, ctx, index, id, data):
+        row, mission = self._locked(id)
+        if row is None:
+            validated(index, self.data_serializer, data, partial=True)
+            ctx.set_aside_operation(index, ROW_DELETED, _uuid(data.get("mission_id")))
+            return
+        require_member(ctx, index, mission)
+        values = validated(index, self.data_serializer, data, partial=True)
+        self._check_unchanged(index, row, values)
+        self._write(ctx, row, values)
+
+    def delete(self, ctx, index, id, data):
+        row, mission = self._locked(id)
+        if row is None:
+            return  # already gone: a retry, or another member deleted it
         if mission.pk in ctx.kept_missions:
             return  # the owner is deleting the mission; departing members must get it whole
         require_member(ctx, index, mission)
@@ -240,16 +327,62 @@ class ChildHandler(TableHandler):
 class MapItemHandler(ChildHandler):
     table = "map_items"
     model = MapItem
+    data_serializer = MapItemDataSerializer
+    fields = (
+        "kind",
+        "geometry",
+        "sidc",
+        "name",
+        "notes",
+        "style",
+        "elevation_m",
+        "threat_range_m",
+        "horizontal_range_m",
+        "vertical_range_ft",
+        "updated_at",
+    )
 
 
 class OverlayHandler(ChildHandler):
     table = "overlays"
     model = Overlay
+    data_serializer = OverlayDataSerializer
+    fields = ("name", "sort_order", "updated_at")
+    stamps_updated_by = False  # overlays have created_by only (the device's columns)
 
 
 class MapItemOverlayHandler(ChildHandler):
+    """A link has nothing to edit: once it exists a PUT or PATCH may only repeat it."""
+
     table = "map_item_overlays"
     model = MapItemOverlay
+    data_serializer = MapItemOverlayDataSerializer
+    fields = ()
+    stamps_updated_by = False
+
+    def _check_unchanged(self, index, row, values):
+        super()._check_unchanged(index, row, values)
+        for column in ("map_item_id", "overlay_id"):
+            if column in values and values[column] != getattr(row, column):
+                raise forbidden(index, "A link's item and overlay can't change.")
+
+    def create(self, ctx, index, id, mission, values):
+        item = MapItem.objects.filter(pk=values["map_item_id"]).first()
+        overlay = Overlay.objects.filter(pk=values["overlay_id"]).first()
+        if any(row is not None and row.mission_id != mission.pk for row in (item, overlay)):
+            raise forbidden(index, "A link's item and overlay must be in the link's mission.")
+        if item is None or overlay is None:
+            ctx.set_aside_operation(index, LINKED_ROW_DELETED, mission.pk)
+            return
+        if MapItemOverlay.objects.filter(map_item=item, overlay=overlay).exists():
+            return  # the same pair under another id (two members linked it): already there
+        MapItemOverlay.objects.create(
+            id=id,
+            mission=mission,
+            map_item=item,
+            overlay=overlay,
+            created_at=values["created_at"],
+        )
 
 
 HANDLERS: dict[str, TableHandler] = {

@@ -1,4 +1,5 @@
 import json
+import math
 import uuid
 
 from django.conf import settings
@@ -41,11 +42,18 @@ def _reject_constant(name: str):
     raise ValueError(f"{name} isn't JSON")  # NaN/Infinity: not JSON, and Postgres jsonb refuses it
 
 
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"{text} overflows")  # 1e999 is inf, which Postgres jsonb refuses
+    return value
+
+
 def _operations(text: str, utf8: bool) -> list:
     if not utf8:
         raise invalid(None, "The upload isn't UTF-8 JSON.")
     try:
-        body = json.loads(text, parse_constant=_reject_constant)
+        body = json.loads(text, parse_constant=_reject_constant, parse_float=_finite_float)
     except (ValueError, RecursionError):
         raise invalid(None, "The upload isn't valid JSON.") from None
     if not isinstance(body, dict) or not isinstance(body.get("operations"), list):

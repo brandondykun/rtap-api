@@ -1,0 +1,556 @@
+import json
+import time
+import uuid
+
+import pytest
+
+from missions.lifecycle import end_mission, remove_member
+from missions.models import (
+    MapItem,
+    MapItemOverlay,
+    MissionMember,
+    Overlay,
+    RefusedUpload,
+    SetAsideOperation,
+)
+
+from .conftest import client_for, make_mission, make_user, upload
+
+pytestmark = pytest.mark.django_db
+
+GEOMETRY = '{ "type" :"Point",\n  "coordinates": [ 1.50, -2.0e0 ] }'
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def item_data(mission, t=None, **extra):
+    t = now_ms() if t is None else t
+    data = {
+        "mission_id": str(mission.id),
+        "kind": "point",
+        "geometry": GEOMETRY,
+        "sidc": "10031000001211000000",
+        "name": "Bridge",
+        "notes": None,
+        "style": None,
+        "elevation_m": 12.5,
+        "threat_range_m": None,
+        "horizontal_range_m": None,
+        "vertical_range_ft": None,
+        "created_by": "device-x",
+        "updated_by": "device-x",
+        "created_at": t,
+        "updated_at": t,
+    }
+    return {**data, **extra}
+
+
+def overlay_data(mission, name="Phase 1", t=None, **extra):
+    t = now_ms() if t is None else t
+    data = {
+        "mission_id": str(mission.id),
+        "name": name,
+        "sort_order": 0,
+        "created_by": "device-x",
+        "created_at": t,
+        "updated_at": t,
+    }
+    return {**data, **extra}
+
+
+def link_data(mission, item_id, overlay_id, t=None):
+    return {
+        "mission_id": str(mission.id),
+        "map_item_id": str(item_id),
+        "overlay_id": str(overlay_id),
+        "created_at": now_ms() if t is None else t,
+    }
+
+
+def op(kind, table, row_id, data=None):
+    operation = {"op": kind, "type": table, "id": str(row_id)}
+    if data is not None:
+        operation["data"] = data
+    return operation
+
+
+def refused(res, code, index=0):
+    assert res.status_code == 422, res.json()
+    assert res.json()["code"] == code
+    assert res.json()["data"] == {"index": index}
+
+
+def test_member_creates_edits_deletes_item():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    item_id = uuid.uuid4()
+
+    res = upload(client_for(member), [op("PUT", "map_items", item_id, item_data(mission, t=1000))])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+    item = MapItem.objects.get(pk=item_id)
+    assert item.mission == mission
+    assert item.geometry == GEOMETRY  # byte for byte
+    assert item.sidc == "10031000001211000000"
+    assert item.elevation_m == 12.5
+    assert item.created_by == member.public_id
+    assert item.updated_by == member.public_id
+    assert item.created_at == 1000
+    assert item.updated_at == 1000
+
+    t = now_ms()
+    patch = {"name": "Ford", "notes": "shallow", "updated_by": "device-y", "updated_at": t}
+    res = upload(client_for(owner), [op("PATCH", "map_items", item_id, patch)])
+    assert res.status_code == 200, res.json()
+    item.refresh_from_db()
+    assert (item.name, item.notes) == ("Ford", "shallow")
+    assert item.created_by == member.public_id
+    assert item.updated_by == owner.public_id
+    assert item.updated_at == t
+
+    # A PUT that replaces the row keeps created_by and created_at.
+    replace = item_data(mission, t=t + 1, name="Bridge 2", created_at=5)
+    res = upload(client_for(owner), [op("PUT", "map_items", item_id, replace)])
+    assert res.status_code == 200, res.json()
+    item.refresh_from_db()
+    assert item.name == "Bridge 2"
+    assert item.created_by == member.public_id
+    assert item.created_at == 1000
+    assert item.updated_by == owner.public_id
+
+    res = upload(client_for(owner), [op("DELETE", "map_items", item_id)])
+    assert res.status_code == 200
+    assert not MapItem.objects.filter(pk=item_id).exists()
+
+
+def test_unknown_kind_and_sidc_accepted():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item_id = uuid.uuid4()
+    data = item_data(mission, kind="hologram", sidc="NOT-A-SIDC", style='{"color":"#fff"}')
+    res = upload(client_for(owner), [op("PUT", "map_items", item_id, data)])
+    assert res.status_code == 200, res.json()
+    item = MapItem.objects.get(pk=item_id)
+    assert (item.kind, item.sidc, item.style) == ("hologram", "NOT-A-SIDC", '{"color":"#fff"}')
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"geometry": "{not json"},
+        {"geometry": "NaN"},
+        {"geometry": 5},
+        {"style": "{not json"},
+        {"elevation_m": "high"},
+        {"elevation_m": "Infinity"},
+        {"notes": "x" * 20_001},
+        {"name": "x" * 257},
+        {"kind": "x" * 33},
+        {"mission_id": "not-a-uuid"},
+        {"created_at": -1},
+    ],
+)
+def test_invalid_item_data(bad):
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    good = op("PUT", "map_items", uuid.uuid4(), item_data(mission))
+    res = upload(
+        client_for(owner), [good, op("PUT", "map_items", uuid.uuid4(), item_data(mission, **bad))]
+    )
+    refused(res, "invalid_operation", index=1)
+    assert RefusedUpload.objects.count() == 1
+    assert not MapItem.objects.exists()
+
+
+@pytest.mark.parametrize("missing", ["mission_id", "kind", "geometry", "created_at", "updated_at"])
+def test_put_needs_required_item_columns(missing):
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    data = item_data(mission)
+    del data[missing]
+    res = upload(client_for(owner), [op("PUT", "map_items", uuid.uuid4(), data)])
+    refused(res, "invalid_operation")
+
+
+def test_infinite_number_literal_is_refused():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    body = json.dumps({"operations": [op("PUT", "map_items", uuid.uuid4(), item_data(mission))]})
+    body = body.replace('"elevation_m": 12.5', '"elevation_m": 1e999')
+    client = client_for(owner)
+    res = client.post("/api/v1/sync/upload/", body, content_type="application/json")
+    assert res.status_code == 422
+    assert res.json()["code"] == "invalid_operation"
+    assert RefusedUpload.objects.get().body == body
+
+
+def test_non_member_forbidden():
+    owner, stranger = make_user("o@x.com"), make_user("s@x.com")
+    mission = make_mission(owner)
+    client = client_for(stranger)
+    item = MapItem.objects.create(
+        id=uuid.uuid4(), mission=mission, kind="point", geometry="{}", created_by="x",
+        updated_by="x", created_at=1, updated_at=1,
+    )  # fmt: skip
+    overlay_id = uuid.uuid4()
+    for operation in (
+        op("PUT", "map_items", uuid.uuid4(), item_data(mission)),
+        op("PUT", "map_items", item.id, item_data(mission)),
+        op("PATCH", "map_items", item.id, {"name": "Mine"}),
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+        op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item.id, overlay_id)),
+    ):
+        refused(upload(client, [operation]), "forbidden_operation")
+    item.refresh_from_db()
+    assert item.name is None
+    assert not Overlay.objects.exists()
+
+
+def test_departing_member_gets_mission_departing():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    item = MapItem.objects.create(
+        id=uuid.uuid4(), mission=mission, kind="point", geometry="{}", created_by="x",
+        updated_by="x", created_at=1, updated_at=1,
+    )  # fmt: skip
+    remove_member(mission, MissionMember.objects.get(user=member), force=False)
+    client = client_for(member)
+    for operation in (
+        op("PUT", "map_items", uuid.uuid4(), item_data(mission)),
+        op("PUT", "map_items", item.id, item_data(mission)),
+        op("PATCH", "map_items", item.id, {"name": "Mine", "elevation_m": "high"}),
+        op("PUT", "overlays", uuid.uuid4(), overlay_data(mission)),
+        op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item.id, uuid.uuid4())),
+    ):
+        refused(upload(client, [operation]), "mission_departing")
+
+    # Departing comes before "mission deleted".
+    other = make_mission(owner, members=[member])
+    end_mission(other)
+    res = upload(client, [op("PUT", "overlays", uuid.uuid4(), overlay_data(other))])
+    refused(res, "mission_departing")
+
+
+def test_cannot_move_item():
+    owner = make_user("o@x.com")
+    mission, elsewhere = make_mission(owner), make_mission(owner)
+    item_id = uuid.uuid4()
+    client = client_for(owner)
+    assert upload(client, [op("PUT", "map_items", item_id, item_data(mission))]).status_code == 200
+    moved = {"mission_id": str(elsewhere.id), "updated_at": now_ms()}
+    refused(upload(client, [op("PATCH", "map_items", item_id, moved)]), "forbidden_operation")
+    res = upload(client, [op("PUT", "map_items", item_id, item_data(elsewhere))])
+    refused(res, "forbidden_operation")
+    assert MapItem.objects.get(pk=item_id).mission == mission
+
+
+def test_edit_after_delete_set_aside():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    item_id = uuid.uuid4()
+    assert (
+        upload(client_for(owner), [op("PUT", "map_items", item_id, item_data(mission))]).status_code
+        == 200
+    )
+    assert upload(client_for(owner), [op("DELETE", "map_items", item_id)]).status_code == 200
+
+    edit = op("PATCH", "map_items", item_id, {"name": "Mine", "updated_at": now_ms()})
+    res = upload(client_for(member), [edit])
+    assert res.status_code == 200
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "row_deleted"}]}
+    stored = SetAsideOperation.objects.get()
+    assert stored.user == member
+    assert stored.operation == edit
+    assert not MapItem.objects.filter(pk=item_id).exists()
+
+
+def test_put_into_deleted_mission_set_aside():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    gone = make_mission(owner)
+    end_mission(gone)  # no other members: deleted for good
+    operations = [
+        op("PUT", "map_items", uuid.uuid4(), item_data(gone)),
+        op("PUT", "overlays", uuid.uuid4(), overlay_data(mission)),
+    ]
+    res = upload(client_for(owner), operations)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "mission_deleted"}]}
+    assert SetAsideOperation.objects.get().mission_id == gone.id
+    assert not MapItem.objects.exists()
+    assert Overlay.objects.count() == 1
+
+
+def test_field_by_field():
+    a, b = make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(a, members=[b])
+    item_id = uuid.uuid4()
+    client_a, client_b = client_for(a), client_for(b)
+    assert (
+        upload(client_a, [op("PUT", "map_items", item_id, item_data(mission, t=100))]).status_code
+        == 200
+    )
+    assert (
+        upload(
+            client_a, [op("PATCH", "map_items", item_id, {"name": "A", "updated_at": 300})]
+        ).status_code
+        == 200
+    )
+    res = upload(
+        client_b,
+        [op("PATCH", "map_items", item_id, {"name": "B", "notes": "B's", "updated_at": 200})],
+    )
+    assert res.status_code == 200
+    item = MapItem.objects.get(pk=item_id)
+    assert item.name == "A"
+    assert item.notes == "B's"
+    assert item.updated_at == 300
+
+
+def test_older_edit_that_writes_nothing_keeps_updated_by():
+    a, b = make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(a, members=[b])
+    item_id = uuid.uuid4()
+    assert (
+        upload(
+            client_for(a), [op("PUT", "map_items", item_id, item_data(mission, t=300))]
+        ).status_code
+        == 200
+    )
+    res = upload(
+        client_for(b), [op("PATCH", "map_items", item_id, {"name": "B", "updated_at": 200})]
+    )
+    assert res.status_code == 200
+    item = MapItem.objects.get(pk=item_id)
+    assert (item.name, item.updated_by) == ("Bridge", a.public_id)
+
+
+def test_overlay_create_edit():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    overlay_id = uuid.uuid4()
+    res = upload(
+        client_for(member), [op("PUT", "overlays", overlay_id, overlay_data(mission, t=1000))]
+    )
+    assert res.status_code == 200, res.json()
+    overlay = Overlay.objects.get(pk=overlay_id)
+    assert (overlay.name, overlay.sort_order, overlay.created_by) == (
+        "Phase 1",
+        0,
+        member.public_id,
+    )
+    t = now_ms()
+    res = upload(
+        client_for(owner),
+        [op("PATCH", "overlays", overlay_id, {"name": "Phase 2", "updated_at": t})],
+    )
+    assert res.status_code == 200
+    overlay.refresh_from_db()
+    assert (overlay.name, overlay.updated_at, overlay.created_by) == (
+        "Phase 2",
+        t,
+        member.public_id,
+    )
+
+
+@pytest.mark.parametrize(
+    "bad", [{"sort_order": 2**31}, {"sort_order": "first"}, {"name": None}, {"name": "x" * 257}]
+)
+def test_invalid_overlay_data(bad):
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    res = upload(
+        client_for(owner), [op("PUT", "overlays", uuid.uuid4(), overlay_data(mission, **bad))]
+    )
+    refused(res, "invalid_operation")
+
+
+def test_duplicate_overlay_names_allowed():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    assert (
+        upload(
+            client_for(owner), [op("PUT", "overlays", uuid.uuid4(), overlay_data(mission))]
+        ).status_code
+        == 200
+    )
+    assert (
+        upload(
+            client_for(member), [op("PUT", "overlays", uuid.uuid4(), overlay_data(mission))]
+        ).status_code
+        == 200
+    )
+    assert list(Overlay.objects.values_list("name", flat=True)) == ["Phase 1", "Phase 1"]
+
+
+def test_link_rules():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission, other = make_mission(owner, members=[member]), make_mission(owner)
+    client = client_for(member)
+    item_id, overlay_id, link_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    setup = [
+        op("PUT", "map_items", item_id, item_data(mission)),
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+    ]
+    assert upload(client, setup).status_code == 200
+
+    # Created.
+    res = upload(
+        client, [op("PUT", "map_item_overlays", link_id, link_data(mission, item_id, overlay_id))]
+    )
+    assert res.status_code == 200, res.json()
+    link = MapItemOverlay.objects.get(pk=link_id)
+    assert (link.map_item_id, link.overlay_id, link.mission_id) == (item_id, overlay_id, mission.id)
+
+    # The same pair under a new id: accepted, not stored.
+    res = upload(
+        client,
+        [op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item_id, overlay_id))],
+    )
+    assert res.status_code == 200
+    assert res.json() == {"set_aside": []}
+    assert MapItemOverlay.objects.count() == 1
+
+    # A deleted overlay: set aside, the rest of the batch applies.
+    gone_overlay = uuid.uuid4()
+    new_item = uuid.uuid4()
+    res = upload(
+        client,
+        [
+            op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item_id, gone_overlay)),
+            op("PUT", "map_items", new_item, item_data(mission)),
+        ],
+    )
+    assert res.status_code == 200
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "linked_row_deleted"}]}
+    assert SetAsideOperation.objects.get().mission_id == mission.id
+    assert MapItem.objects.filter(pk=new_item).exists()
+    assert MapItemOverlay.objects.count() == 1
+
+    # An item in another mission: refused.
+    foreign = MapItem.objects.create(
+        id=uuid.uuid4(), mission=other, kind="point", geometry="{}", created_by="x",
+        updated_by="x", created_at=1, updated_at=1,
+    )  # fmt: skip
+    res = upload(
+        client,
+        [op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, foreign.id, overlay_id))],
+    )
+    refused(res, "forbidden_operation")
+    # ...even when the overlay is gone too: a link across missions is never a race.
+    res = upload(
+        client,
+        [
+            op(
+                "PUT",
+                "map_item_overlays",
+                uuid.uuid4(),
+                link_data(mission, foreign.id, gone_overlay),
+            )
+        ],
+    )
+    refused(res, "forbidden_operation")
+
+    # An existing link can't move or change its item.
+    moved = link_data(other, item_id, overlay_id)
+    refused(
+        upload(client_for(owner), [op("PUT", "map_item_overlays", link_id, moved)]),
+        "forbidden_operation",
+    )
+    res = upload(
+        client, [op("PATCH", "map_item_overlays", link_id, {"map_item_id": str(new_item)})]
+    )
+    refused(res, "forbidden_operation")
+    assert MapItemOverlay.objects.get(pk=link_id).map_item_id == item_id
+
+    # A link in a mission the user isn't in, whose item and overlay are there too: refused.
+    stranger = make_user("s@x.com")
+    res = upload(
+        client_for(stranger),
+        [op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item_id, overlay_id))],
+    )
+    refused(res, "forbidden_operation")
+
+
+@pytest.mark.parametrize("missing", ["mission_id", "map_item_id", "overlay_id", "created_at"])
+def test_put_needs_required_link_columns(missing):
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    data = link_data(mission, uuid.uuid4(), uuid.uuid4())
+    del data[missing]
+    refused(
+        upload(client_for(owner), [op("PUT", "map_item_overlays", uuid.uuid4(), data)]),
+        "invalid_operation",
+    )
+
+
+def test_item_and_link_in_one_batch():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item_id, overlay_id, link_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    batch = [
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+        op("PUT", "map_items", item_id, item_data(mission)),
+        op("PUT", "map_item_overlays", link_id, link_data(mission, item_id, overlay_id)),
+    ]
+    client = client_for(owner)
+    res = upload(client, batch)
+    assert res.status_code == 200, res.json()
+    res = upload(client, batch)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+    assert (MapItem.objects.count(), Overlay.objects.count(), MapItemOverlay.objects.count()) == (
+        1,
+        1,
+        1,
+    )
+
+
+def test_patch_of_missing_link_or_overlay_set_aside():
+    owner = make_user("o@x.com")
+    make_mission(owner)
+    res = upload(
+        client_for(owner),
+        [
+            op("PATCH", "overlays", uuid.uuid4(), {"name": "x"}),
+            op("PATCH", "map_item_overlays", uuid.uuid4(), {"created_at": 1}),
+        ],
+    )
+    assert res.status_code == 200
+    assert [s["reason"] for s in res.json()["set_aside"]] == ["row_deleted", "row_deleted"]
+
+
+def test_map_data_schema():
+    from drf_spectacular.generators import SchemaGenerator
+
+    schemas = SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
+    assert set(schemas["MapItemPutDataRequest"]["required"]) == {
+        "mission_id", "kind", "geometry", "created_at", "updated_at",
+    }  # fmt: skip
+    assert set(schemas["OverlayPutDataRequest"]["required"]) == {
+        "mission_id", "name", "sort_order", "created_at", "updated_at",
+    }  # fmt: skip
+    assert set(schemas["MapItemOverlayPutDataRequest"]["required"]) == {
+        "mission_id", "map_item_id", "overlay_id", "created_at",
+    }  # fmt: skip
+    for component in (
+        "MapItemPatchDataRequest",
+        "OverlayPatchDataRequest",
+        "MapItemOverlayPatchDataRequest",
+    ):
+        assert "required" not in schemas[component]
+    assert "created_by" not in schemas["MapItemPutDataRequest"]["properties"]
+
+
+def test_infinite_number_in_set_aside_operation_is_refused():
+    # jsonb can't hold an infinite number, so a set-aside copy would fail with a 500 forever.
+    owner = make_user("o@x.com")
+    body = json.dumps({"operations": [op("PATCH", "overlays", uuid.uuid4(), {"future": 1})]})
+    body = body.replace('"future": 1', '"future": -1E400')
+    res = client_for(owner).post("/api/v1/sync/upload/", body, content_type="application/json")
+    assert res.status_code == 422
+    assert res.json()["code"] == "invalid_operation"
+    assert RefusedUpload.objects.get().body == body
+    assert not SetAsideOperation.objects.exists()

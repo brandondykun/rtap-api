@@ -6,15 +6,49 @@ Unknown keys in `data` are ignored (newer app versions). `created_by`/`updated_b
 fields: the server sets them to the acting user's public ID.
 """
 
+import json
+
 from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema_serializer
 from rest_framework import serializers
 
 OPS = ("PUT", "PATCH", "DELETE")
 BIGINT_MAX = 2**63 - 1
+INT_MIN, INT_MAX = -(2**31), 2**31 - 1
 
 
 def millis(**kwargs) -> serializers.IntegerField:
     return serializers.IntegerField(min_value=0, max_value=BIGINT_MAX, **kwargs)
+
+
+class TextField(serializers.CharField):
+    """Text kept exactly as sent: no trimming, and only a string (no number coerced to text)."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("trim_whitespace", False)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
+def _reject_constant(name: str):
+    raise ValueError(name)
+
+
+class JsonTextField(TextField):
+    """JSON kept as text, byte for byte; it must parse (strict JSON: no NaN or Infinity)."""
+
+    default_error_messages = {"not_json": "Must be JSON text."}
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        try:
+            json.loads(value, parse_constant=_reject_constant)
+        except (ValueError, RecursionError):
+            self.fail("not_json")
+        return value
 
 
 @extend_schema_serializer(component_name="MissionPutData")
@@ -76,9 +110,56 @@ def table_operations(table: str, prefix: str, put_data, patch_data) -> list:
     ]
 
 
-def _free_form_data():
-    # Map data operations get their own data serializers with their handlers (Task 6).
-    return serializers.DictField()
+@extend_schema_serializer(component_name="MapItemPutData")
+class MapItemDataSerializer(serializers.Serializer):
+    """A map item's columns as a PUT sends them; a PATCH sends any of them. `kind` and `sidc`
+    are free text (newer apps may add kinds and symbols)."""
+
+    mission_id = serializers.UUIDField(help_text="Can't change once the item exists.")
+    kind = TextField(max_length=32, allow_blank=True)
+    geometry = JsonTextField(max_length=1_000_000, help_text="JSON text, stored byte for byte.")
+    sidc = TextField(max_length=32, allow_blank=True, allow_null=True, required=False)
+    name = TextField(max_length=256, allow_blank=True, allow_null=True, required=False)
+    notes = TextField(max_length=20_000, allow_blank=True, allow_null=True, required=False)
+    style = JsonTextField(
+        max_length=20_000, allow_null=True, required=False, help_text="JSON text, or null."
+    )
+    elevation_m = serializers.FloatField(allow_null=True, required=False)
+    threat_range_m = serializers.FloatField(allow_null=True, required=False)
+    horizontal_range_m = serializers.FloatField(allow_null=True, required=False)
+    vertical_range_ft = serializers.FloatField(allow_null=True, required=False)
+    created_at = millis(help_text="Client time in ms. Kept from the first PUT.")
+    updated_at = millis(help_text="Client time in ms; the edit time for field-by-field conflicts.")
+
+
+@extend_schema_serializer(component_name="OverlayPutData")
+class OverlayDataSerializer(serializers.Serializer):
+    """An overlay's columns as a PUT sends them; a PATCH sends any of them. Names needn't be
+    unique (two members offline can each make "Phase 1")."""
+
+    mission_id = serializers.UUIDField(help_text="Can't change once the overlay exists.")
+    name = TextField(max_length=256, allow_blank=True)
+    sort_order = serializers.IntegerField(min_value=INT_MIN, max_value=INT_MAX)
+    created_at = millis(help_text="Client time in ms. Kept from the first PUT.")
+    updated_at = millis(help_text="Client time in ms; the edit time for field-by-field conflicts.")
+
+
+@extend_schema_serializer(component_name="MapItemOverlayPutData")
+class MapItemOverlayDataSerializer(serializers.Serializer):
+    """A link between an item and an overlay of the same mission. None of its columns change
+    once it exists."""
+
+    mission_id = serializers.UUIDField()
+    map_item_id = serializers.UUIDField()
+    overlay_id = serializers.UUIDField()
+    created_at = millis(help_text="Client time in ms; the link's edit time.")
+
+
+MapItemPatchDataSerializer = patch_data(MapItemDataSerializer, "MapItemPatchData")
+OverlayPatchDataSerializer = patch_data(OverlayDataSerializer, "OverlayPatchData")
+MapItemOverlayPatchDataSerializer = patch_data(
+    MapItemOverlayDataSerializer, "MapItemOverlayPatchData"
+)
 
 
 OPERATION_SERIALIZERS = [
@@ -88,9 +169,24 @@ OPERATION_SERIALIZERS = [
         MissionDataSerializer(),
         MissionPatchDataSerializer(help_text="The columns to set."),
     ),
-    *table_operations("map_items", "MapItem", _free_form_data(), _free_form_data()),
-    *table_operations("overlays", "Overlay", _free_form_data(), _free_form_data()),
-    *table_operations("map_item_overlays", "MapItemOverlay", _free_form_data(), _free_form_data()),
+    *table_operations(
+        "map_items",
+        "MapItem",
+        MapItemDataSerializer(),
+        MapItemPatchDataSerializer(help_text="The columns to set."),
+    ),
+    *table_operations(
+        "overlays",
+        "Overlay",
+        OverlayDataSerializer(),
+        OverlayPatchDataSerializer(help_text="The columns to set."),
+    ),
+    *table_operations(
+        "map_item_overlays",
+        "MapItemOverlay",
+        MapItemOverlayDataSerializer(),
+        MapItemOverlayPatchDataSerializer(help_text="Columns of an existing link can't change."),
+    ),
 ]
 
 
