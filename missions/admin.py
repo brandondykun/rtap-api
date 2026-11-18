@@ -341,6 +341,12 @@ class ResolvableAdmin(ReadOnlyAdmin):
     list_select_related = ("user",)
     actions = ("mark_resolved", "mark_unresolved")
 
+    def has_resolve_permission(self, request):
+        """Resolving changes stored data, so it needs the model's change permission even
+        though the pages themselves stay read-only."""
+        opts = self.model._meta
+        return request.user.has_perm(f"{opts.app_label}.change_{opts.model_name}")
+
     @display(description="Resolved", ordering="resolved_at", boolean=True)
     def is_resolved(self, obj):
         return obj.resolved_at is not None
@@ -360,11 +366,11 @@ class ResolvableAdmin(ReadOnlyAdmin):
         )
         return HttpResponseRedirect(request.get_full_path())
 
-    @action(description="Mark resolved")
+    @action(description="Mark resolved", permissions=["resolve"])
     def mark_resolved(self, request, queryset):
         return self._set_resolved(request, queryset, True)
 
-    @action(description="Mark unresolved")
+    @action(description="Mark unresolved", permissions=["resolve"])
     def mark_unresolved(self, request, queryset):
         return self._set_resolved(request, queryset, False)
 

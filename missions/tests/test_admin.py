@@ -223,6 +223,49 @@ def test_refused_and_set_aside_admin(admin_client):
     assert refused.body != "changed"
 
 
+def staff_client(*codenames):
+    from django.contrib.auth.models import Permission
+
+    staff = User.objects.create_user("staff@example.com", PASSWORD, is_staff=True)
+    staff.user_permissions.set(Permission.objects.filter(codename__in=codenames))
+    client = Client()
+    client.force_login(staff)
+    return client
+
+
+def test_view_only_staff_cannot_resolve():
+    client = staff_client("view_refusedupload", "view_setasideoperation")
+    user = make_user("u@x.com")
+    stored = {"refusedupload": add_refused(user), "setasideoperation": add_set_aside(user)}
+    for model, obj in stored.items():
+        url = reverse(f"admin:missions_{model}_changelist")
+        page = client.get(url)
+        assert page.status_code == 200
+        form = page.context["action_form"]  # None when no action is offered at all
+        assert form is None or "mark_resolved" not in dict(form.fields["action"].choices)
+        client.post(url, {"action": "mark_resolved", "_selected_action": [str(obj.pk)]})
+        obj.refresh_from_db()
+        assert obj.resolved_at is None
+
+
+def test_staff_with_change_permission_can_resolve():
+    client = staff_client(
+        "view_refusedupload",
+        "change_refusedupload",
+        "view_setasideoperation",
+        "change_setasideoperation",
+    )
+    user = make_user("u@x.com")
+    stored = {"refusedupload": add_refused(user), "setasideoperation": add_set_aside(user)}
+    for model, obj in stored.items():
+        url = reverse(f"admin:missions_{model}_changelist")
+        page = client.get(url)
+        assert "mark_resolved" in dict(page.context["action_form"].fields["action"].choices)
+        client.post(url, {"action": "mark_resolved", "_selected_action": [str(obj.pk)]})
+        obj.refresh_from_db()
+        assert obj.resolved_at is not None
+
+
 def test_dashboard_counts(admin_client):
     owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
     live = make_mission(owner, members=[a, b])

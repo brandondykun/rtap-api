@@ -151,6 +151,8 @@ changeable by someone who reaches the admin). Field length bounds stay in code (
 
 ### Data (`missions/`)
 
+Deleted ids (so devices learn of deletions) are specified in `2026-11-17-missions-follow-ups-design.md`.
+
 **Shared tables** (Postgres table and column names match the device; my call):
 
 - `missions`: `id` UUID (client), `name`, `owner` (FK user, `SET_NULL`), `deleted_at` (null), `created_by`,
@@ -397,8 +399,8 @@ action**, not a fixed list (adding points or units, renaming or moving things ar
   acknowledging, drain this device's upload queue for that mission. Acknowledgements are per user today, so another
   device of the same user that hasn't drained yet has its unsynced edits for the mission stored server-side (refused
   or set aside) rather than in its local copy; a per-device acknowledgement is a later improvement.
-- A `413` on a batch with a single operation is permanent (splitting can't help): the device stores the operation
-  locally and tells the user, instead of retrying.
+- A single operation over `max_upload_bytes` gets `422 operation_too_large` (stored): the device drops it and tells
+  the user. Only a body over the 20 MiB hard limit gets `413`, and the app never sends one that large.
 - Duplicate links: the server keeps the device's own link id as an alias of the stored link (see the upload
   endpoint), so the device can keep and delete its own id; event-log entries name the stored link's id.
 - Before leaving, copy the mission locally, then call leave.
