@@ -42,8 +42,9 @@ ROW_DELETED = "row_deleted"  # the row the operation edits is gone
 MISSION_DELETED = "mission_deleted"  # the mission a new row would go in is gone
 LINKED_ROW_DELETED = "linked_row_deleted"  # a link's item or overlay is gone
 
-# Never taken from the client: the server stamps them with the acting user's public ID.
-SERVER_STAMPS = frozenset({"created_by", "updated_by"})
+# The mission columns only its owner may change (a member's PATCH may only touch updated_at).
+# Unknown keys (newer app versions) are ignored, so they never make a PATCH owner-only.
+OWNER_ONLY_MISSION_COLUMNS = frozenset(MissionDataSerializer().fields) - {"updated_at"}
 
 
 @dataclass
@@ -125,6 +126,12 @@ def is_active_member(user: User, mission: Mission) -> bool:
             mission=mission, user=user, state=MissionMember.State.ACTIVE
         ).exists()
     )
+
+
+def is_owner_of_deleted(user: User, mission: Mission) -> bool:
+    """The user owns this soft-deleted mission: their other device (or a retry) is still
+    sending edits, which are set aside (stored), not refused."""
+    return mission.deleted_at is not None and mission.owner_id == user.pk
 
 
 def require_member(ctx: Context, index: int, mission: Mission) -> None:
@@ -214,6 +221,10 @@ class MissionHandler(TableHandler):
         if mission is not None:
             if is_departing(ctx.user, mission):
                 raise departing(index)
+            if is_owner_of_deleted(ctx.user, mission):
+                validated(index, MissionDataSerializer, data, partial=False)
+                ctx.set_aside_operation(index, MISSION_DELETED, mission.pk)
+                return
             if mission.deleted_at is not None or mission.owner_id != ctx.user.pk:
                 raise forbidden(index, "Only the mission's owner can change it.")
         values = validated(index, MissionDataSerializer, data, partial=False)
@@ -242,12 +253,16 @@ class MissionHandler(TableHandler):
             return
         if is_departing(ctx.user, mission):
             raise departing(index)
+        if is_owner_of_deleted(ctx.user, mission):
+            validated(index, MissionDataSerializer, data, partial=True)
+            ctx.set_aside_operation(index, MISSION_DELETED, mission.pk)
+            return
         if mission.deleted_at is not None:
             raise forbidden(index, "This mission was deleted.")
         if mission.owner_id != ctx.user.pk:
             if not is_active_member(ctx.user, mission):
                 raise forbidden(index)
-            if not set(data) - SERVER_STAMPS <= {"updated_at"}:
+            if set(data) & OWNER_ONLY_MISSION_COLUMNS:
                 raise forbidden(index, "Only the mission's owner can change it.")
         values = validated(index, MissionDataSerializer, data, partial=True)
         at = edit_time(values, ctx.now_ms)
@@ -280,8 +295,9 @@ class ChildHandler(TableHandler):
 
     Every operation locks the row's mission, then (re)reads the row. Checks run in this order:
     a row in another mission than the operation says → forbidden; departing → mission_departing
-    (before any deleted-mission handling, so the device copies the mission); mission gone →
-    set aside; not an active member → forbidden; then the data is validated."""
+    (before any deleted-mission handling, so the device copies the mission); mission gone, or
+    soft deleted and the user is its owner → set aside; not an active member → forbidden; then
+    the data is validated."""
 
     model: type
     data_serializer: type
@@ -323,6 +339,8 @@ class ChildHandler(TableHandler):
             claimed = _uuid(data.get("mission_id"))
             if claimed is not None and claimed != row.mission_id:
                 raise forbidden(index, "A row can't move to another mission.")
+            if self._set_aside_for_owner(ctx, index, mission, data, partial=False):
+                return
             require_member(ctx, index, mission)
             values = validated(index, self.data_serializer, data, partial=False)
             self._check_unchanged(index, row, values)
@@ -340,6 +358,14 @@ class ChildHandler(TableHandler):
             raise forbidden(index)
         self.create(ctx, index, id, mission, values)
 
+    def _set_aside_for_owner(self, ctx, index, mission, data, *, partial: bool) -> bool:
+        """Set aside an edit by the owner of a soft-deleted mission (departing checked first)."""
+        if is_departing(ctx.user, mission) or not is_owner_of_deleted(ctx.user, mission):
+            return False
+        validated(index, self.data_serializer, data, partial=partial)
+        ctx.set_aside_operation(index, MISSION_DELETED, mission.pk)
+        return True
+
     def create(self, ctx: Context, index: int, id, mission: Mission, values: dict) -> None:
         row = self.model(id=id, mission=mission, created_at=values["created_at"])
         row.created_by = ctx.user.public_id
@@ -355,6 +381,8 @@ class ChildHandler(TableHandler):
         if row is None:
             validated(index, self.data_serializer, data, partial=True)
             ctx.set_aside_operation(index, ROW_DELETED, _uuid(data.get("mission_id")))
+            return
+        if self._set_aside_for_owner(ctx, index, mission, data, partial=True):
             return
         require_member(ctx, index, mission)
         values = validated(index, self.data_serializer, data, partial=True)

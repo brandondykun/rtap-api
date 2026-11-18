@@ -9,6 +9,7 @@ from missions.models import (
     MapItem,
     MapItemOverlay,
     Mission,
+    MissionEvent,
     MissionMember,
     Overlay,
     RefusedUpload,
@@ -173,10 +174,13 @@ def test_put_of_someone_elses_or_deleted_mission():
     end_mission(deleted)
     deleted.refresh_from_db()
     assert deleted.deleted_at is not None
-    for user in (owner, stranger):
-        res = upload(client_for(user), [put(deleted.id, "Back")])
-        assert res.status_code == 422
-        assert res.json()["code"] == "forbidden_operation"
+    res = upload(client_for(stranger), [put(deleted.id, "Back")])
+    assert res.status_code == 422
+    assert res.json()["code"] == "forbidden_operation"
+    # The owner's own (other device's) edit is set aside, not refused.
+    res = upload(client_for(owner), [put(deleted.id, "Back")])
+    assert res.status_code == 200
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "mission_deleted"}]}
     deleted.refresh_from_db()
     assert deleted.name == "Op"
 
@@ -359,3 +363,87 @@ def test_apply_fields_only_records_written_columns():
     assert mission.updated_at == 300
     assert apply_fields(mission, {"name": "C"}, 300) == ["name"]  # ties go to the newer upload
     assert mission.name == "C"
+
+
+def test_member_patch_ignores_unknown_keys():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    client = client_for(member)
+    res = upload(client, [patch(mission.id, updated_at=now_ms(), future_col="x")])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+
+    for owner_only in ({"name": "Mine"}, {"created_at": 1}):
+        res = upload(client, [patch(mission.id, updated_at=now_ms(), **owner_only)])
+        assert res.status_code == 422
+        assert res.json()["code"] == "forbidden_operation"
+    mission.refresh_from_db()
+    assert mission.name == "Op"
+
+
+def test_owner_retry_of_rename_and_delete_is_set_aside():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    client = client_for(owner)
+    t = now_ms()
+    ops = [patch(mission.id, name="Final", updated_at=t), delete("missions", mission.id)]
+    res = upload(client, ops)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+    mission.refresh_from_db()
+    assert (mission.name, mission.deleted_at is not None) == ("Final", True)
+    deleted_at, events_before = mission.deleted_at, MissionEvent.objects.count()
+
+    res = upload(client, ops)  # the response was lost; the device retries
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": [{"index": 0, "reason": "mission_deleted"}]}
+    mission.refresh_from_db()
+    assert (mission.name, mission.deleted_at) == ("Final", deleted_at)
+    assert MissionEvent.objects.count() == events_before
+    assert SetAsideOperation.objects.get().operation == ops[0]
+    assert not RefusedUpload.objects.exists()
+
+
+def test_owners_other_device_edit_of_deleted_mission_is_set_aside():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    item, overlay, link = add_children(mission, owner)
+    end_mission(mission)
+    events_before = MissionEvent.objects.count()
+    t = now_ms()
+    ops = [
+        patch(mission.id, name="Late", updated_at=t),
+        put(mission.id, "Late", t=t),
+        {"op": "PATCH", "type": "map_items", "id": str(item.id), "data": {"name": "x"}},
+        {
+            "op": "PUT",
+            "type": "overlays",
+            "id": str(overlay.id),
+            "data": {
+                "mission_id": str(mission.id),
+                "name": "Late",
+                "sort_order": 1,
+                "created_at": 1,
+                "updated_at": t,
+            },
+        },
+    ]
+    res = upload(client_for(owner), ops)
+    assert res.status_code == 200, res.json()
+    assert res.json() == {
+        "set_aside": [{"index": i, "reason": "mission_deleted"} for i in range(4)]
+    }
+    stored = SetAsideOperation.objects.order_by("received_at")
+    assert sorted(s.operation["op"] + s.operation["type"] for s in stored) == sorted(
+        o["op"] + o["type"] for o in ops
+    )
+    assert all(s.mission_id == mission.id for s in stored)
+    mission.refresh_from_db()
+    item.refresh_from_db()
+    overlay.refresh_from_db()
+    assert (mission.name, item.name, overlay.name) == ("Op", None, "Phase 1")
+    assert MissionEvent.objects.count() == events_before
+
+    # Anyone else still gets forbidden.
+    res = upload(client_for(make_user("s@x.com")), [ops[0]])
+    assert res.json()["code"] == "forbidden_operation"
