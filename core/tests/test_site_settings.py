@@ -17,6 +17,12 @@ def test_retention_default(db):
     assert get_site_settings().deleted_ids_retention_days == 365
 
 
+def test_retention_has_database_default():
+    """Old code still serving during the pre-deploy migration inserts rows without the column."""
+    field = SiteSettings._meta.get_field("deleted_ids_retention_days")
+    assert field.db_default == 365
+
+
 def test_save_clears_cache(db):
     assert get_site_settings().max_mission_seats == 50
     SiteSettings(max_mission_seats=7).save()

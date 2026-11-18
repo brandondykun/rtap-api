@@ -50,6 +50,8 @@ class SiteSettings(models.Model):
     )
     deleted_ids_retention_days = models.PositiveIntegerField(
         default=DEFAULT_DELETED_IDS_RETENTION_DAYS,
+        # The pre-deploy migration runs while the old code, which doesn't know the column, serves.
+        db_default=DEFAULT_DELETED_IDS_RETENTION_DAYS,
         help_text="Days a deleted row's id is kept so a late upload can't bring the row back. "
         "At least 180.",
     )
