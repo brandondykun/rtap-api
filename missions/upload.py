@@ -309,9 +309,11 @@ class ChildHandler(TableHandler):
 
     Every operation locks the row's mission, then (re)reads the row. Checks run in this order:
     a row in another mission than the operation says → forbidden; departing → mission_departing
-    (before any deleted-mission handling, so the device copies the mission); a PUT of a deleted
-    id → set aside (row_deleted, so deletes stay final); mission gone, or soft deleted and the
-    user is its owner → set aside; not an active member → forbidden; then the data is validated."""
+    (before any deleted-mission handling, so the device copies the mission); the mission is live
+    and the user isn't an active member → forbidden (so a deleted id isn't revealed to them); a
+    PUT of a deleted id → set aside (row_deleted, so deletes stay final); mission gone, or soft
+    deleted and the user is its owner → set aside; not an active member → forbidden. The data is
+    validated before anything is set aside."""
 
     model: type
     data_serializer: type
@@ -369,6 +371,10 @@ class ChildHandler(TableHandler):
         mission = lock_mission(claimed) if claimed is not None else None
         if mission is not None and is_departing(ctx.user, mission):
             raise departing(index)
+        # Before the deleted-ids check, so a deleted id isn't revealed to an outsider.
+        if mission is not None and mission.deleted_at is None:
+            if not is_active_member(ctx.user, mission):
+                raise forbidden(index)
         values = validated(index, self.data_serializer, data, partial=False)
         gone = deleted_rows.find(id)
         if gone is not None:
@@ -377,8 +383,6 @@ class ChildHandler(TableHandler):
         if mission is None or mission.deleted_at is not None:
             ctx.set_aside_operation(index, MISSION_DELETED, values["mission_id"])
             return
-        if not is_active_member(ctx.user, mission):
-            raise forbidden(index)
         try:
             self.create(ctx, index, id, mission, values)
         except IntegrityError:

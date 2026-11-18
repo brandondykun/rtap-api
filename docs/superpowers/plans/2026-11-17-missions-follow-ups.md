@@ -33,9 +33,11 @@ uploads needs edit permission, and four small parked fixes land.
 - **Check order** for a PUT whose row doesn't exist:
   1. cross-mission move;
   2. departing → `mission_departing`;
-  3. deleted id → `row_deleted`;
-  4. mission missing or deleted → `mission_deleted`;
-  5. not a member → forbidden.
+  3. the claimed mission exists, is live and the user isn't an active member → forbidden (a deleted id is never
+     revealed to someone outside the live mission);
+  4. deleted id → `row_deleted`;
+  5. mission missing or soft deleted → `mission_deleted` (the owner of a soft-deleted mission is unchanged);
+  6. (member) create.
 - **Retention:** `deleted_ids_retention_days` defaults to 365, minimum 180.
 - **Never lose data:** every set-aside is stored via `Context.set_aside_operation`.
 

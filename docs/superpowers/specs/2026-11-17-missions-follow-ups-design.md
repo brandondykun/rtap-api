@@ -74,9 +74,11 @@ Django runs model cascades per object when signals are connected, so cascaded ro
 link PUT whose id is a deleted alias.
 - If the id is there, validate the data, then set the operation aside: `row_deleted`, with the mission id from the
   deleted row.
-- Order of checks for a missing row stays as today. The cross-mission move check comes first, then departing
-  (`mission_departing`), then the new deleted-ids check, then mission deleted/missing (`mission_deleted`), then
-  membership.
+- Order of checks for a missing row: the cross-mission move check comes first, then departing
+  (`mission_departing`), then membership of a live mission (the claimed mission exists, isn't deleted and the user
+  isn't an active member → forbidden, so a deleted id is never revealed to an outsider), then the new deleted-ids
+  check (`row_deleted`), then mission deleted/missing (`mission_deleted`), then the member's create. The owner of a
+  soft-deleted mission is handled as before.
 
 **Soft-deleted missions are not recorded.** A mission that is only soft deleted (members still departing) isn't
 deleted yet; its owner's edits are already set aside as `mission_deleted`. It is recorded when its row is finally

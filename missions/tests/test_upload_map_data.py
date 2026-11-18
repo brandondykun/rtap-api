@@ -685,6 +685,20 @@ def test_put_of_deleted_alias_id_is_set_aside():
     assert SetAsideOperation.objects.get().mission_id == mission.id
 
 
+def test_non_member_put_of_deleted_id_is_forbidden():
+    """A deleted id isn't revealed (row_deleted) to someone outside the live mission."""
+    owner, stranger = make_user("o@x.com"), make_user("s@x.com")
+    mission = make_mission(owner)
+    item = make_item(mission)
+    assert upload(client_for(owner), [op("DELETE", "map_items", item.id)]).status_code == 200
+
+    res = upload(client_for(stranger), [op("PUT", "map_items", item.id, item_data(mission))])
+    refused(res, "forbidden_operation")
+    assert RefusedUpload.objects.get().code == "forbidden_operation"
+    assert not SetAsideOperation.objects.exists()
+    assert not MapItem.objects.filter(pk=item.id).exists()
+
+
 def test_delete_then_put_same_batch():
     owner = make_user("o@x.com")
     mission = make_mission(owner)
