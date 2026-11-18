@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 # Shared tables mirror the device schema (map/src/lib/db/schema.ts): same table and column names.
 # Ids are client-generated UUIDs (no default); created_at/updated_at are client milliseconds;
@@ -105,6 +106,23 @@ class MapItemOverlayAlias(models.Model):
 
     def __str__(self):
         return f"{self.pk} -> {self.link_id}"
+
+
+class DeletedRow(models.Model):
+    """The id of a shared row that was deleted for good, so a late upload can't recreate it.
+    No FKs: the rows (and the mission) are gone. A fully deleted mission keeps only its own
+    entry. Server-only (not synced)."""
+
+    id = models.UUIDField(primary_key=True)
+    table = models.CharField(max_length=32)
+    mission_id = models.UUIDField(db_index=True)
+    deleted_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "missions_deleted_rows"
+
+    def __str__(self):
+        return f"{self.table} {self.pk}"
 
 
 class MissionMember(models.Model):

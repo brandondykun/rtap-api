@@ -4,9 +4,9 @@ from django.dispatch import receiver
 
 from accounts.models import User
 
-from . import events
+from . import deleted_rows, events
 from .lifecycle import end_mission
-from .models import Mission, MissionInvite, MissionMember
+from .models import MapItemOverlay, MapItemOverlayAlias, Mission, MissionInvite, MissionMember
 
 
 @receiver(pre_delete, sender=User, dispatch_uid="missions_end_owned_missions")
@@ -49,3 +49,30 @@ def drop_empty_deleted_mission(sender, instance, **kwargs):
     Mission.objects.filter(pk=instance.mission_id, deleted_at__isnull=False).exclude(
         members__isnull=False
     ).delete()
+
+
+def _record_deleted_row(sender, instance, **kwargs):
+    table = deleted_rows.TABLES[sender]
+    if sender is Mission:
+        # Children's post_delete runs first, so this also drops the cascade's entries.
+        deleted_rows.collapse_mission(instance.pk)
+        deleted_rows.record(table, instance.pk, instance.pk)
+        return
+    if sender is MapItemOverlayAlias:
+        # The link may already be gone in a cascade.
+        mission_id = (
+            MapItemOverlay.objects.filter(pk=instance.link_id)
+            .values_list("mission_id", flat=True)
+            .first()
+        )
+        if mission_id is None:
+            return
+    else:
+        mission_id = instance.mission_id
+    deleted_rows.record(table, instance.pk, mission_id)
+
+
+for _model, _table in deleted_rows.TABLES.items():
+    post_delete.connect(
+        _record_deleted_row, sender=_model, dispatch_uid=f"missions_record_{_table}"
+    )

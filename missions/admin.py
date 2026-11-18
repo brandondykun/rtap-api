@@ -21,8 +21,10 @@ from accounts.admin import YesNoFilter
 from core.admin import BaseAdmin, log_admin_action
 
 from .models import (
+    DeletedRow,
     MapItem,
     MapItemOverlay,
+    MapItemOverlayAlias,
     Mission,
     MissionEvent,
     MissionInvite,
@@ -305,6 +307,21 @@ class MapItemOverlayAdmin(ReadOnlyAdmin):
     list_display = ("map_item", "overlay", "mission")
     search_fields = ("mission__name", "overlay__name")
     list_select_related = ("map_item", "overlay", "mission")
+
+
+@admin.register(MapItemOverlayAlias)
+class MapItemOverlayAliasAdmin(ReadOnlyAdmin):
+    list_display = ("id", "link")
+    search_fields = ("id", "link__id")
+    list_select_related = ("link",)
+
+
+@admin.register(DeletedRow)
+class DeletedRowAdmin(ReadOnlyAdmin):
+    list_display = ("id", "table", "mission_id", "deleted_at")
+    list_filter = ("table",)
+    search_fields = ("id", "mission_id")
+    ordering = ("-deleted_at",)
 
 
 @admin.register(MissionEvent)

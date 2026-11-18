@@ -321,3 +321,9 @@ def test_mission_delete_stays_forbidden(admin_client):
     assert Mission.objects.filter(pk=mission.pk, deleted_at__isnull=True).exists()
     assert MapItem.objects.filter(pk=item.pk).exists()
     assert MissionMember.objects.filter(mission=mission).count() == 2
+
+
+def test_deleted_rows_and_aliases_changelists_load(admin_client):
+    for model in ("deletedrow", "mapitemoverlayalias"):
+        assert changelist(admin_client, model).status_code == 200
+        assert admin_client.get(reverse(f"admin:missions_{model}_add")).status_code == 403
