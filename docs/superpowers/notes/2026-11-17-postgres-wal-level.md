@@ -6,4 +6,4 @@
 mission tables (`missions`, `map_items`, `overlays`, `map_item_overlays`) are meant to be replicated, so the managed
 database must allow it before the sync project starts.
 
-**Result:** pending.
+**Result:** `logical` (checked 2026-11-17 on the DigitalOcean managed database, `defaultdb`). Logical replication is available; no change needed before the sync project.
