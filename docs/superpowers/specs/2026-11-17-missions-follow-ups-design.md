@@ -95,9 +95,10 @@ Each entry costs about 150 bytes with its indexes. That's roughly 7 MB a month i
 things. Two cleanups keep it to about a year of individual deletes.
 
 1. **One entry per fully deleted mission.**
-   - When a mission row is finally removed, every entry for its items, overlays, links and aliases is deleted:
-     both the ones its own cascade just recorded and rows deleted one by one earlier. The mission's own entry is
-     kept.
+   - When a mission row is finally removed, its own cascade records nothing for its items, overlays, links and
+     aliases: a `pre_delete` receiver marks the mission (with the delete's origin, so the mark is honoured only
+     by that same delete and cleared in the mission's `post_delete`), keeping a large mission's delete to a fixed
+     number of queries. Entries for rows deleted one by one earlier are deleted. The mission's own entry is kept.
    - That loses no safety: an upload for a row in a mission that's gone is already set aside as `mission_deleted`,
      and the mission's own entry stops a PUT from recreating the mission.
    - While the mission is alive, rows deleted one by one keep their entries until the time limit below.
@@ -140,8 +141,8 @@ things. Two cleanups keep it to about a year of individual deletes.
   - a PUT for a deleted map item, overlay, link and mission is set aside as `row_deleted`;
   - the row stays deleted;
   - other operations in the batch still apply.
-- A cascaded deletion is recorded: delete an item and its links' ids are recorded; fully delete a mission and all
-  its rows' ids are recorded; purge an account and its owned missions are recorded.
+- A cascaded deletion is recorded: delete an item and its links' ids are recorded; fully delete a mission and its
+  own entry covers all its rows; purge an account and its owned missions are recorded.
 - A departing member's PUT of a deleted row still gets `mission_departing`.
 - A soft-deleted mission is not recorded until it is finally removed.
 - A fully deleted mission leaves exactly one entry (its own), including entries for rows deleted one by one before

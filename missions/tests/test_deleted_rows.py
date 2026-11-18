@@ -277,6 +277,12 @@ def test_prune_removes_only_old_entries():
     assert not DeletedRow.objects.filter(pk=old.pk).exists()
 
 
+def test_prune_removes_entry_just_past_cutoff():
+    past = make_entry(timedelta(days=365, seconds=1))
+    assert deleted_rows.prune(365) == 1
+    assert not DeletedRow.objects.filter(pk=past.pk).exists()
+
+
 def test_prune_command_uses_site_setting():
     SiteSettings(deleted_ids_retention_days=200).save()
     make_entry(timedelta(days=250))
