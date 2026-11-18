@@ -17,7 +17,25 @@ their own repositories.
   code attempts.
 - **Schema first:** drf-spectacular generates the OpenAPI schema from the serializers, and the app's TypeScript types
   are generated from that schema, never written by hand.
+- **Missions and sharing:** missions created offline on the phone are uploaded in all-or-nothing batches. Owners invite
+  people by public ID, members add map items and overlays, removed members keep a local copy, and every change lands in a
+  per-mission event log. Refused uploads and operations the server set aside are stored whole, never dropped.
 - **Admin:** a Django admin built on Unfold, served from a configurable path.
+
+## Endpoints
+
+All under `/api/v1/`. Every one needs a signed-in user with a confirmed email; the full contract is at `/api/docs/`.
+
+| Endpoint | What |
+| --- | --- |
+| `POST sync/upload/` | Apply a batch of PUT/PATCH/DELETE operations on missions, map items, overlays and links. 200 (with any `set_aside`), 413 split and resend, 422 refused and stored |
+| `GET`, `POST missions/{id}/invites/`, `DELETE missions/{id}/invites/{invite_id}/` | Pending invites, invite a user by public ID, or withdraw an invite |
+| `GET invites/`, `POST invites/{id}/accept/`, `POST invites/{id}/decline/` | Your pending invites |
+| `GET missions/{id}/members/` | Active members |
+| `POST missions/{id}/leave/` | Leave a mission |
+| `POST missions/{id}/members/{public_id}/remove/` | Owner removes a member (they keep a local copy unless `force` is set) |
+| `GET missions/{id}/events/` | The mission event log, newest first, cursor paginated |
+| `GET departures/`, `POST departures/{id}/ack/` | Missions you left or were removed from, and acknowledging them |
 
 ## Built with
 
@@ -116,6 +134,28 @@ https://docs.digitalocean.com/products/app-platform/reference/app-spec/) runs
 ```sh
 docker compose exec web python manage.py purge_deleted_accounts
 ```
+
+## Database backups and point-in-time restore
+
+The managed Postgres cluster holds every mission, so know how to get it back before you need to. DigitalOcean takes a
+daily backup of each managed database and also keeps the write-ahead log, which allows point-in-time recovery within the
+retention window of your plan (see the DigitalOcean managed database docs for the current window).
+
+Restore to a new cluster (the original is never overwritten):
+
+1. In the DigitalOcean control panel open **Databases**, choose the cluster, then the **Backups** tab (or **Actions >
+   Restore from backup**).
+2. Pick a daily backup, or a point in time within the retention window, and name the new cluster. Choose the same
+   region and a plan at least as large.
+3. Wait for the new cluster to finish provisioning, then check the data: connect with `psql` using the new cluster's
+   connection string and compare counts of `missions`, `map_items` and `mission_members` against what you expect.
+4. To switch the app over, set `databases[0].cluster_name` in `.do/app.yaml` to the new cluster (or update the
+   `DATABASE_URL` it provides), redeploy, and check `/api/v1/health/`. Keep the old cluster until you are sure.
+5. Add the new cluster's trusted sources and any connection pool or sync replication settings the old one had, since a
+   restore does not copy them.
+
+To recover a few rows rather than the whole database, restore to a new cluster, copy the rows out (`pg_dump` of the
+tables you need) and load them into the live database. Test a restore from time to time.
 
 ## License
 
