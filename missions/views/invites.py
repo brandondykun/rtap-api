@@ -39,6 +39,18 @@ def _my_invite_or_404(user, invite_id) -> MissionInvite:
     return invite
 
 
+def _lock_my_invite_and_mission(user, invite_id) -> tuple[MissionInvite, Mission]:
+    """Lock the invite's mission, then re-read the invite under the lock: a cancel (or another
+    accept or decline) that committed while this request waited has removed it -> 404. Every
+    invite change locks the mission first, so they run one at a time."""
+    invite = _my_invite_or_404(user, invite_id)
+    mission = _lock_live_mission(invite.mission_id)
+    invite = _invite_queryset().select_for_update(of=("self",)).filter(pk=invite.pk).first()
+    if invite is None:
+        raise _not_found()
+    return invite, mission
+
+
 def _lock_live_mission(mission_id) -> Mission:
     """Lock the mission row; a deleted or missing mission is a 404."""
     mission = (
@@ -114,9 +126,11 @@ class MissionInviteDetailView(APIView):
     )
     def delete(self, request, mission_id, invite_id):
         with transaction.atomic():
-            mission = visible_mission_or_404(request.user, mission_id)
+            visible_mission_or_404(request.user, mission_id)
+            mission = _lock_live_mission(mission_id)  # invite changes lock the mission first
             invite = (
-                MissionInvite.objects.select_related("invited_user")
+                MissionInvite.objects.select_for_update(of=("self",))
+                .select_related("invited_user")
                 .filter(pk=invite_id, mission=mission)
                 .first()
             )
@@ -155,8 +169,7 @@ class InviteAcceptView(APIView):
     )
     def post(self, request, invite_id):
         with transaction.atomic():
-            invite = _my_invite_or_404(request.user, invite_id)
-            mission = _lock_live_mission(invite.mission_id)
+            invite, mission = _lock_my_invite_and_mission(request.user, invite_id)
             membership, joined = MissionMember.objects.get_or_create(
                 mission=mission, user=request.user
             )
@@ -182,8 +195,7 @@ class InviteDeclineView(APIView):
     )
     def post(self, request, invite_id):
         with transaction.atomic():
-            invite = _my_invite_or_404(request.user, invite_id)
-            mission = _lock_live_mission(invite.mission_id)
+            invite, mission = _lock_my_invite_and_mission(request.user, invite_id)
             events.record_invite(mission, request.user, invite, events.DECLINED)
             invite.delete()
         return Response(status=204)

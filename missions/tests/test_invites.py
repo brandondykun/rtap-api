@@ -193,3 +193,60 @@ def test_cancel_rules():
     assert client_for(owner).delete(url(by_owner)).status_code == 404
     other_mission = make_mission(owner)
     assert client_for(owner).delete(url(by_owner, other_mission)).status_code == 404
+
+
+def _lock_then(monkeypatch, action):
+    """Run `action` just after the view locks the mission: what a cancel (or decline) that
+    committed while this request waited for the lock looks like."""
+    from missions.views import invites as views
+
+    real = views._lock_live_mission
+    calls = []
+
+    def lock(mission_id):
+        mission = real(mission_id)
+        calls.append(mission_id)
+        action()
+        return mission
+
+    monkeypatch.setattr(views, "_lock_live_mission", lock)
+    return calls
+
+
+@pytest.mark.parametrize("verb", ["accept", "decline"])
+def test_invite_gone_while_waiting_for_the_lock_is_404(monkeypatch, verb):
+    from missions.models import MissionEvent
+
+    owner, me = make_user("o@x.com"), make_user("me@x.com")
+    mission = make_mission(owner)
+    mine = make_invite(mission, me, owner)
+    calls = _lock_then(monkeypatch, lambda: MissionInvite.objects.filter(pk=mine.pk).delete())
+    response = client_for(me).post(f"/api/v1/invites/{mine.id}/{verb}/")
+    assert response.status_code == 404
+    assert calls == [mission.id]
+    assert not MissionMember.objects.filter(mission=mission, user=me).exists()
+    assert not MissionEvent.objects.filter(subject="invite").exists()
+
+
+def test_accept_after_cancel_is_404():
+    owner, me = make_user("o@x.com"), make_user("me@x.com")
+    mission = make_mission(owner)
+    mine = make_invite(mission, me, owner)
+    url = f"/api/v1/missions/{mission.id}/invites/{mine.id}/"
+    assert client_for(owner).delete(url).status_code == 204
+    assert client_for(me).post(f"/api/v1/invites/{mine.id}/accept/").status_code == 404
+    assert not MissionMember.objects.filter(mission=mission, user=me).exists()
+
+
+def test_cancel_locks_the_mission_before_the_invite(monkeypatch):
+    from missions.models import MissionEvent
+
+    owner, me = make_user("o@x.com"), make_user("me@x.com")
+    mission = make_mission(owner)
+    mine = make_invite(mission, me, owner)
+    # The invitee accepted while the cancel waited for the lock: nothing to cancel.
+    calls = _lock_then(monkeypatch, lambda: MissionInvite.objects.filter(pk=mine.pk).delete())
+    url = f"/api/v1/missions/{mission.id}/invites/{mine.id}/"
+    assert client_for(owner).delete(url).status_code == 404
+    assert calls == [mission.id]
+    assert not MissionEvent.objects.filter(subject="invite", action="cancelled").exists()
