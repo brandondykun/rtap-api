@@ -178,6 +178,10 @@ text), `code`, `index` (null when unknown), `detail`, `resolved_at`.
 **Set-aside operations:** `set_aside_operations`: `id`, `user` (FK, cascade), `received_at`, `batch_id` (groups one
 upload), `mission_id` (no FK; the mission may be gone), `operation` (JSON), `reason`, `resolved_at`.
 
+**Link aliases:** `map_item_overlay_aliases`: `id` (UUID, the device's link id), `link` (FK `map_item_overlays`,
+cascade). Server-only, not synced. When two members link the same item and overlay offline under different ids, the
+second id is recorded here so operations on it reach the one stored link (see the upload endpoint).
+
 ### Departures: losing access without losing data
 
 | What happened | Server | The departing user's device |
@@ -253,8 +257,9 @@ The app's PowerSync connector sends one local transaction at a time. Body:
 - **Idempotent**, because a device retries after a lost response: `PUT` of a row that exists (and the user may write)
   replaces it; `DELETE` of a row that's already gone succeeds; `PATCH` of a row that's gone is set aside (below).
 - Rules per operation: the user must be an active member of the row's mission; only the owner may change a mission's
-  `name` or delete it (members may `PATCH` only `updated_at`); a `PUT` of a mission id that already exists with
-  another owner, or is deleted, is refused; `mission_id` of an item, overlay or link can't change; a link's item and
+  `name` or delete it (members may `PATCH` only `updated_at`; unknown keys are ignored, a known owner-only column is
+  refused); a `PUT` of a mission id that already exists with another owner, or is deleted, is refused (except the
+  owner's own, set aside below); `mission_id` of an item, overlay or link can't change; a link's item and
   overlay must be in the link's mission.
 - Owner `DELETE` of a mission starts the departures above instead of deleting at once (unless no one else is in it).
   The device deletes a mission's links, overlays and items before the mission row in the same transaction, so when a
@@ -272,6 +277,16 @@ applies:
 - `PATCH` of a row that is gone, or `PUT` of an item, overlay or link whose mission is gone. (A retry of an
   already-applied batch can land here too; a harmless duplicate.)
 - A link whose item or overlay is gone (another member deleted it).
+- Any `PUT` or `PATCH` by the owner of a mission they deleted that still waits on departures (their other device, or a
+  retry of the batch that deleted it), reason `mission_deleted`. The owner's `DELETE`s stay idempotent.
+
+Reasons (`reason`, an enum in the schema): `row_deleted`, `mission_deleted`, `linked_row_deleted`.
+
+**Duplicate links.** A link `PUT` whose item and overlay are already linked under another id (two members added the
+same item to the same overlay offline) stores nothing new and logs nothing; its id is recorded in
+`map_item_overlay_aliases`. A later `DELETE` (or `PATCH`) of that id applies to the stored link, so "remove from
+overlay" works from either device; the delete is logged once, under the stored link's id. A retried duplicate `PUT`
+is a no-op.
 
 The admin shows set-aside operations like refused uploads. Deletes stay final: a later edit to a deleted row does not
 bring it back.
@@ -356,10 +371,10 @@ action**, not a fixed list (adding points or units, renaming or moving things ar
   `subject_name` (e.g. "Bridge → Phase 1"). Links removed by cascade when an item or overlay is deleted are logged as
   `map_item_overlay` `deleted` too (links the batch already deleted aren't logged twice); links that go with a mission
   deleted for good are not (its log goes with it).
-- `GET missions/{id}/events/` — active members only; newest first; cursor pagination; filters `since` (ms),
-  `subject_id`, `actor` (public ID). The app's "since I last looked" marker lives on the device. `since` filters on
-  edit time, so for "since I last looked" the reliable marker is the id cursor (offline edits can arrive later with
-  older times).
+- `GET missions/{id}/events/` — active members only; newest first; cursor pagination; filters `after_id` (events
+  with a larger id), `since` (ms), `subject_id`, `actor` (public ID). The app's "since I last looked" marker lives on
+  the device: it is the newest event id seen, sent back as `after_id` (ids always increase as events are received).
+  `since` filters on edit time, which isn't reliable for that (offline edits can arrive later with older times).
 - Kept forever (revisit if size matters). A mission deleted for good takes its log with it. A deleted mission waiting
   on departures keeps its log but nobody can read it.
 - Not synced to devices (decided by the user: endpoint first). Alerts are a later project; nothing here sends them.
@@ -378,7 +393,14 @@ action**, not a fixed list (adding points or units, renaming or moving things ar
   and why; on `422 mission_departing` it copies the mission locally first; on `200` with `set_aside` entries it tells
   the user which changes weren't applied and why. No reconcile flow beyond telling the user.
 - Send `updated_at` with every edit (the app already does), so field-by-field "latest edit wins" works.
-- On a departure, copy the mission locally under new ids as the user's own mission, then acknowledge.
+- On a departure, copy the mission locally under new ids as the user's own mission, then acknowledge. Before
+  acknowledging, drain this device's upload queue for that mission. Acknowledgements are per user today, so another
+  device of the same user that hasn't drained yet has its unsynced edits for the mission stored server-side (refused
+  or set aside) rather than in its local copy; a per-device acknowledgement is a later improvement.
+- A `413` on a batch with a single operation is permanent (splitting can't help): the device stores the operation
+  locally and tells the user, instead of retrying.
+- Duplicate links: the server keeps the device's own link id as an alias of the stored link (see the upload
+  endpoint), so the device can keep and delete its own id; event-log entries name the stored link's id.
 - Before leaving, copy the mission locally, then call leave.
 - Sync rules include a mission for active **and departing** members.
 
