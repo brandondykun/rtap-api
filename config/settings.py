@@ -312,7 +312,17 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
-    "ENUM_NAME_OVERRIDES": {"ErrorCodeEnum": "core.schema.ERROR_CODES"},
+    "ENUM_NAME_OVERRIDES": {
+        "ErrorCodeEnum": "core.schema.ERROR_CODES",
+        # Sync upload operation components pin op and type to one value each.
+        "UploadOpPutEnum": ["PUT"],
+        "UploadOpPatchEnum": ["PATCH"],
+        "UploadOpDeleteEnum": ["DELETE"],
+        "UploadTypeMissionsEnum": ["missions"],
+        "UploadTypeMapItemsEnum": ["map_items"],
+        "UploadTypeOverlaysEnum": ["overlays"],
+        "UploadTypeMapItemOverlaysEnum": ["map_item_overlays"],
+    },
 }
 
 LOGGING = {

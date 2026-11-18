@@ -258,13 +258,18 @@ HANDLERS: dict[str, TableHandler] = {
 }
 
 
-def _has_nul(value) -> bool:
-    """Postgres text and jsonb can't hold U+0000; refuse it instead of failing to store."""
+def _unstorable(text: str) -> bool:
+    """Postgres text and jsonb can hold neither U+0000 nor a lone surrogate (which JSON's
+    "\\ud800" escape can produce)."""
+    return "\x00" in text or any("\ud800" <= ch <= "\udfff" for ch in text)
+
+
+def _has_unstorable(value) -> bool:
     stack = [value]
     while stack:
         item = stack.pop()
         if isinstance(item, str):
-            if "\x00" in item:
+            if _unstorable(item):
                 return True
         elif isinstance(item, dict):
             stack.extend(item.keys())
@@ -274,7 +279,15 @@ def _has_nul(value) -> bool:
     return False
 
 
+def ensure_storable(index: int, raw) -> None:
+    """Refuse an operation holding a string the database can't store, before anything echoes
+    it (an error detail, a size check, a set-aside copy)."""
+    if _has_unstorable(raw):
+        raise invalid(index, f"Operation {index} contains a null character or a lone surrogate.")
+
+
 def parse_operation(index: int, raw) -> Operation:
+    ensure_storable(index, raw)
     if not isinstance(raw, dict):
         raise invalid(index, f"Operation {index} isn't an object.")
     envelope = OperationEnvelopeSerializer(data=raw)
@@ -286,8 +299,6 @@ def parse_operation(index: int, raw) -> Operation:
     data = values.get("data") or {}
     if values["op"] in ("PUT", "PATCH") and "data" not in raw:
         raise invalid(index, f"Operation {index} has no data.")
-    if _has_nul(raw):
-        raise invalid(index, f"Operation {index} contains a null character.")
     return Operation(index, values["op"], values["type"], values["id"], dict(data))
 
 
@@ -319,12 +330,22 @@ def apply_batch(user: User, operations: list, *, batch_id: uuid.UUID) -> UploadR
     return UploadResult(set_aside=ctx.set_aside)
 
 
+def storable_text(text: str) -> str:
+    """`text` with U+0000 and lone surrogates written as JSON-style escapes (kept, not dropped),
+    so Postgres can store it. Other text is unchanged."""
+    if not _unstorable(text):
+        return text
+    text = text.replace("\x00", "\\u0000")
+    return "".join(f"\\u{ord(ch):04x}" if "\ud800" <= ch <= "\udfff" else ch for ch in text)
+
+
 def store_refusal(user: User, body: str, code: str, index: int | None, detail: str) -> None:
-    """Keep a refused batch. Called outside the batch's (rolled back) transaction."""
+    """Keep a refused batch. Called outside the batch's (rolled back) transaction. Every string
+    is made storable first, so nothing in a refusal can stop the body being kept."""
     RefusedUpload.objects.create(
         user=user,
-        body=body.replace("\x00", "\\u0000"),  # Postgres text can't hold NUL; JSON never has it
-        code=code,
+        body=storable_text(body),
+        code=storable_text(str(code))[:64],
         index=index,
-        detail=detail,
+        detail=storable_text(str(detail)),
     )

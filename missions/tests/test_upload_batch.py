@@ -194,3 +194,70 @@ def test_empty_batch_is_ok():
     res = upload(client_for(make_user("u@x.com")), [])
     assert res.status_code == 200
     assert res.json() == {"set_aside": []}
+
+
+def _storable(value: str) -> bool:
+    return "\x00" not in value and not any("\ud800" <= ch <= "\udfff" for ch in value)
+
+
+@pytest.mark.parametrize("name", ["\ud800", "a\udfffb"])
+def test_lone_surrogate_is_refused_and_stored(name):
+    user = make_user("u@x.com")
+    body = json.dumps({"operations": [mission_put(), mission_put(name=name)]})
+    assert "\\ud" in body  # escaped in the body text, a lone surrogate once parsed
+    res = post_raw(client_for(user), body)
+    assert res.status_code == 422
+    assert res.json()["code"] == "invalid_operation"
+    assert res.json()["data"] == {"index": 1}
+    refused = RefusedUpload.objects.get()
+    assert refused.body == body
+    assert not Mission.objects.exists()
+
+
+def test_lone_surrogate_in_set_aside_patch_is_refused():
+    op = {"op": "PATCH", "type": "missions", "id": str(uuid.uuid4()), "data": {"x": "\ud800"}}
+    res = post_raw(client_for(make_user("u@x.com")), json.dumps({"operations": [op]}))
+    assert res.status_code == 422
+    assert res.json()["code"] == "invalid_operation"
+
+
+def test_null_character_in_envelope_never_reaches_stored_detail():
+    op = {**mission_put(), "op": "P\u0000"}
+    res = upload(client_for(make_user("u@x.com")), [op])
+    assert res.status_code == 422
+    assert res.json()["code"] == "invalid_operation"
+    assert res.json()["data"] == {"index": 0}
+    refused = RefusedUpload.objects.get()
+    assert _storable(refused.detail)
+    assert _storable(refused.body)
+
+
+def test_store_refusal_makes_every_string_storable():
+    from missions.upload import store_refusal
+
+    user = make_user("u@x.com")
+    store_refusal(user, "a\x00b\ud800c", "bad\x00code\udc00", 2, "d\x00e\udfff")
+    refused = RefusedUpload.objects.get()
+    for value in (refused.body, refused.detail, refused.code):
+        assert _storable(value)
+    assert refused.body == "a\\u0000b\\ud800c"  # escaped, not dropped
+    assert refused.detail == "d\\u0000e\\udfff"
+    assert refused.index == 2
+
+
+def test_patch_data_schema_has_no_required_fields():
+    from drf_spectacular.generators import SchemaGenerator
+
+    schemas = SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
+    assert "required" not in schemas["MissionPatchDataRequest"]
+    assert set(schemas["MissionPutDataRequest"]["required"]) == {
+        "name",
+        "created_at",
+        "updated_at",
+    }
+    variants = {ref["$ref"].rsplit("/", 1)[1] for ref in schemas["OperationRequest"]["oneOf"]}
+    assert {
+        "MissionPutOperationRequest",
+        "MissionPatchOperationRequest",
+        "MissionDeleteOperationRequest",
+    } <= variants

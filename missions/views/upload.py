@@ -12,7 +12,7 @@ from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
 from core.site_settings import get_site_settings
-from missions.upload import apply_batch, invalid, store_refusal
+from missions.upload import apply_batch, ensure_storable, invalid, store_refusal
 from missions.upload_serializers import UploadResponseSerializer, UploadSerializer
 
 
@@ -94,6 +94,7 @@ class SyncUploadView(ThrottledView):
             if len(operations) > site.max_upload_operations or (over_bytes and len(operations) > 1):
                 raise _too_large()
             for index, operation in enumerate(operations):
+                ensure_storable(index, operation)
                 if _size(operation) > site.max_upload_bytes:
                     raise ApiError(
                         "operation_too_large",

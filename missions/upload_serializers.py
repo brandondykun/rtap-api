@@ -17,11 +17,28 @@ def millis(**kwargs) -> serializers.IntegerField:
     return serializers.IntegerField(min_value=0, max_value=BIGINT_MAX, **kwargs)
 
 
-@extend_schema_serializer(component_name="MissionData")
+@extend_schema_serializer(component_name="MissionPutData")
 class MissionDataSerializer(serializers.Serializer):
+    """A mission's columns as a PUT sends them; a PATCH sends any of them."""
+
     name = serializers.CharField(max_length=256, allow_blank=True, trim_whitespace=False)
     created_at = millis(help_text="Client time in ms. Kept from the first PUT.")
     updated_at = millis(help_text="Client time in ms; the edit time for field-by-field conflicts.")
+
+
+def patch_data(put_data: type[serializers.Serializer], component: str):
+    """The PATCH shape of a table's PUT data serializer: the same fields, none required."""
+    fields = {
+        name: field.__class__(*field._args, **{**field._kwargs, "required": False})
+        for name, field in put_data._declared_fields.items()
+    }
+    name = put_data.__name__.replace("DataSerializer", "PatchDataSerializer")
+    return extend_schema_serializer(component_name=component)(
+        type(name, (serializers.Serializer,), fields)
+    )
+
+
+MissionPatchDataSerializer = patch_data(MissionDataSerializer, "MissionPatchData")
 
 
 class OperationEnvelopeSerializer(serializers.Serializer):
@@ -33,42 +50,56 @@ class OperationEnvelopeSerializer(serializers.Serializer):
     data = serializers.DictField(required=False, allow_null=True)
 
 
-def _operation_serializer(table: str, data_serializer, component: str):
-    class OperationSerializer(serializers.Serializer):
-        op = serializers.ChoiceField(choices=OPS)
-        type = serializers.ChoiceField(choices=[table])
-        id = serializers.UUIDField(help_text="The row's client-generated UUID.")
-        data = data_serializer
+# Each operation component pins `op` and `type` to one value. Those one-value enums are named
+# in SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"] (UploadOp*Enum, UploadType*Enum); a new
+# table adds its entry there.
+def _operation(table: str, op: str, component: str, data=None):
+    fields = {
+        "op": serializers.ChoiceField(choices=[op]),
+        "type": serializers.ChoiceField(choices=[table]),
+        "id": serializers.UUIDField(help_text="The row's client-generated UUID."),
+    }
+    if data is not None:
+        fields["data"] = data
+    return extend_schema_serializer(component_name=component)(
+        type(f"{component}Serializer", (serializers.Serializer,), fields)
+    )
 
-    return extend_schema_serializer(component_name=component)(OperationSerializer)
+
+def table_operations(table: str, prefix: str, put_data, patch_data) -> list:
+    """The schema of a table's operations: one component per op, so a PATCH's data has no
+    required columns while a PUT's has. `put_data`/`patch_data` are serializer instances."""
+    return [
+        _operation(table, "PUT", f"{prefix}PutOperation", put_data),
+        _operation(table, "PATCH", f"{prefix}PatchOperation", patch_data),
+        _operation(table, "DELETE", f"{prefix}DeleteOperation"),
+    ]
 
 
 def _free_form_data():
-    # Map data operations get their own data serializers with their handlers.
-    return serializers.DictField(required=False, allow_null=True)
+    # Map data operations get their own data serializers with their handlers (Task 6).
+    return serializers.DictField()
 
 
-OPERATION_SERIALIZERS = {
-    "missions": _operation_serializer(
+OPERATION_SERIALIZERS = [
+    *table_operations(
         "missions",
-        MissionDataSerializer(
-            required=False, help_text="Required on PUT; the columns to set on PATCH."
-        ),
-        "MissionOperation",
+        "Mission",
+        MissionDataSerializer(),
+        MissionPatchDataSerializer(help_text="The columns to set."),
     ),
-    "map_items": _operation_serializer("map_items", _free_form_data(), "MapItemOperation"),
-    "overlays": _operation_serializer("overlays", _free_form_data(), "OverlayOperation"),
-    "map_item_overlays": _operation_serializer(
-        "map_item_overlays", _free_form_data(), "MapItemOverlayOperation"
-    ),
-}
+    *table_operations("map_items", "MapItem", _free_form_data(), _free_form_data()),
+    *table_operations("overlays", "Overlay", _free_form_data(), _free_form_data()),
+    *table_operations("map_item_overlays", "MapItemOverlay", _free_form_data(), _free_form_data()),
+]
 
 
 class UploadSerializer(serializers.Serializer):
     operations = PolymorphicProxySerializer(
         component_name="Operation",
         serializers=OPERATION_SERIALIZERS,
-        resource_type_field_name="type",
+        # No discriminator: each component is pinned by its single `op` and `type` values.
+        resource_type_field_name=None,
         many=True,
         help_text="One local transaction, applied in order and all or nothing.",
     )
