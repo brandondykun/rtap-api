@@ -32,6 +32,12 @@ ERROR_CODES = (
     "already_invited",
     "mission_full",
     "owner_cannot_leave",
+    # Sync upload
+    "batch_too_large",
+    "invalid_operation",
+    "forbidden_operation",
+    "operation_too_large",
+    "mission_departing",
     # Raised by DRF itself for malformed requests
     "not_found",
     "method_not_allowed",
@@ -49,6 +55,10 @@ class ErrorDataSerializer(serializers.Serializer):
     )
     retry_after = serializers.IntegerField(
         required=False, help_text="With throttled: seconds to wait before retrying."
+    )
+    index = serializers.IntegerField(
+        required=False,
+        help_text="With a refused upload (422): the position of the refused operation, when known.",
     )
 
 

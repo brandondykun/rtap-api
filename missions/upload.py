@@ -1,0 +1,330 @@
+"""Applying an upload batch: one local transaction from a device, all or nothing.
+
+Every operation is checked against the membership rules. A refused operation raises a 422
+`ApiError` with `data={"index": i}`, which rolls the whole batch back; the view then stores the
+raw body (`store_refusal`) so nothing the device sent is lost. Operations that only failed
+because another member got there first are set aside (stored) and the rest of the batch applies.
+
+Each table has a `TableHandler` in `HANDLERS`.
+"""
+
+import time
+import uuid
+from dataclasses import dataclass, field
+
+from django.db import transaction
+
+from accounts.models import User
+from core.exceptions import ApiError
+
+from .field_times import apply_fields, edit_time
+from .lifecycle import end_mission
+from .models import (
+    MapItem,
+    MapItemOverlay,
+    Mission,
+    MissionMember,
+    Overlay,
+    RefusedUpload,
+    SetAsideOperation,
+)
+from .upload_serializers import MissionDataSerializer, OperationEnvelopeSerializer
+
+# Set-aside reasons (the device shows the user why an edit didn't land).
+ROW_DELETED = "row_deleted"
+
+# Never taken from the client: the server stamps them with the acting user's public ID.
+SERVER_STAMPS = frozenset({"created_by", "updated_by"})
+
+
+@dataclass
+class SetAside:
+    index: int
+    reason: str
+
+
+@dataclass
+class UploadResult:
+    set_aside: list[SetAside]
+
+
+@dataclass
+class Operation:
+    index: int
+    op: str
+    type: str
+    id: uuid.UUID
+    data: dict
+
+
+@dataclass
+class Context:
+    user: User
+    now_ms: int
+    batch_id: uuid.UUID
+    operations: list
+    set_aside: list[SetAside] = field(default_factory=list)
+    # Missions the owner deletes in this batch while others still need to copy them: the
+    # batch's deletes of their children are ignored.
+    kept_missions: set[uuid.UUID] = field(default_factory=set)
+
+    def set_aside_operation(self, index: int, reason: str, mission_id) -> None:
+        SetAsideOperation.objects.create(
+            user=self.user,
+            batch_id=self.batch_id,
+            mission_id=mission_id,
+            operation=self.operations[index],
+            reason=reason,
+        )
+        self.set_aside.append(SetAside(index=index, reason=reason))
+
+
+def _refuse(code: str, index: int | None, detail: str) -> ApiError:
+    return ApiError(code, detail, 422, data=None if index is None else {"index": index})
+
+
+def invalid(index: int | None, detail: str) -> ApiError:
+    return _refuse("invalid_operation", index, detail)
+
+
+def forbidden(index: int, detail: str = "You can't make this change.") -> ApiError:
+    return _refuse("forbidden_operation", index, detail)
+
+
+def departing(index: int) -> ApiError:
+    return _refuse(
+        "mission_departing",
+        index,
+        "You are no longer a member of this mission. Copy it, then acknowledge the departure.",
+    )
+
+
+def lock_mission(mission_id) -> Mission | None:
+    return Mission.objects.select_for_update().filter(pk=mission_id).first()
+
+
+def is_departing(user: User, mission: Mission) -> bool:
+    return MissionMember.objects.filter(
+        mission=mission, user=user, state=MissionMember.State.DEPARTING
+    ).exists()
+
+
+def is_active_member(user: User, mission: Mission) -> bool:
+    return (
+        mission.deleted_at is None
+        and MissionMember.objects.filter(
+            mission=mission, user=user, state=MissionMember.State.ACTIVE
+        ).exists()
+    )
+
+
+def require_member(ctx: Context, index: int, mission: Mission) -> None:
+    """Departing first (the device must copy the mission), then active membership of a mission
+    that isn't deleted."""
+    if is_departing(ctx.user, mission):
+        raise departing(index)
+    if not is_active_member(ctx.user, mission):
+        raise forbidden(index)
+
+
+def validated(index: int, serializer_class, data: dict, *, partial: bool) -> dict:
+    serializer = serializer_class(data=data, partial=partial)
+    if not serializer.is_valid():
+        raise invalid(index, f"Operation {index} has invalid data: {_flatten(serializer.errors)}")
+    return dict(serializer.validated_data)
+
+
+def _flatten(errors) -> str:
+    return "; ".join(
+        f"{name}: {' '.join(str(m) for m in messages)}" for name, messages in errors.items()
+    )
+
+
+class TableHandler:
+    """The rules for one shared table. Each method applies one operation or raises a 422
+    `ApiError`; `id` is the row's UUID and `data` the operation's data ({} when absent)."""
+
+    table: str
+
+    def put(self, ctx: Context, index: int, id: uuid.UUID, data: dict) -> None:
+        raise invalid(index, f"PUT of {self.table} isn't supported yet.")
+
+    def patch(self, ctx: Context, index: int, id: uuid.UUID, data: dict) -> None:
+        raise invalid(index, f"PATCH of {self.table} isn't supported yet.")
+
+    def delete(self, ctx: Context, index: int, id: uuid.UUID, data: dict) -> None:
+        raise invalid(index, f"DELETE of {self.table} isn't supported yet.")
+
+
+class MissionHandler(TableHandler):
+    table = "missions"
+    fields = ("name", "updated_at")
+
+    def _values(self, data: dict) -> dict:
+        return {name: data[name] for name in self.fields if name in data}
+
+    def put(self, ctx, index, id, data):
+        mission = lock_mission(id)
+        if mission is not None:
+            if is_departing(ctx.user, mission):
+                raise departing(index)
+            if mission.deleted_at is not None or mission.owner_id != ctx.user.pk:
+                raise forbidden(index, "Only the mission's owner can change it.")
+        values = validated(index, MissionDataSerializer, data, partial=False)
+        at = edit_time(values, ctx.now_ms)
+        if mission is None:
+            mission = Mission(
+                id=id,
+                owner=ctx.user,
+                created_by=ctx.user.public_id,
+                created_at=values["created_at"],
+            )
+            apply_fields(mission, self._values(values), at)
+            mission.save(force_insert=True)
+            MissionMember.objects.create(mission=mission, user=ctx.user)
+            return
+        apply_fields(mission, self._values(values), at)
+        mission.save()
+
+    def patch(self, ctx, index, id, data):
+        mission = lock_mission(id)
+        if mission is None:
+            validated(index, MissionDataSerializer, data, partial=True)
+            ctx.set_aside_operation(index, ROW_DELETED, id)
+            return
+        if is_departing(ctx.user, mission):
+            raise departing(index)
+        if mission.deleted_at is not None:
+            raise forbidden(index, "This mission was deleted.")
+        if mission.owner_id != ctx.user.pk:
+            if not is_active_member(ctx.user, mission):
+                raise forbidden(index)
+            if not set(data) - SERVER_STAMPS <= {"updated_at"}:
+                raise forbidden(index, "Only the mission's owner can change it.")
+        values = validated(index, MissionDataSerializer, data, partial=True)
+        apply_fields(mission, self._values(values), edit_time(values, ctx.now_ms))
+        mission.save()
+
+    def delete(self, ctx, index, id, data):
+        mission = lock_mission(id)
+        if mission is None:
+            return  # already gone: a retry
+        if is_departing(ctx.user, mission):
+            raise departing(index)
+        if mission.owner_id != ctx.user.pk:
+            raise forbidden(index, "Only the mission's owner can delete it.")
+        if mission.deleted_at is not None:
+            return  # already deleted by this owner: a retry
+        end_mission(mission)
+
+
+class ChildHandler(TableHandler):
+    """A row that belongs to a mission (items, overlays, overlay links)."""
+
+    model: type
+
+    def delete(self, ctx, index, id, data):
+        mission_id = self.model.objects.filter(pk=id).values_list("mission_id", flat=True).first()
+        if mission_id is None:
+            return  # already gone: a retry, or another member deleted it
+        mission = lock_mission(mission_id)
+        row = self.model.objects.filter(pk=id).first()
+        if mission is None or row is None:
+            return
+        if mission.pk in ctx.kept_missions:
+            return  # the owner is deleting the mission; departing members must get it whole
+        require_member(ctx, index, mission)
+        row.delete()
+
+
+class MapItemHandler(ChildHandler):
+    table = "map_items"
+    model = MapItem
+
+
+class OverlayHandler(ChildHandler):
+    table = "overlays"
+    model = Overlay
+
+
+class MapItemOverlayHandler(ChildHandler):
+    table = "map_item_overlays"
+    model = MapItemOverlay
+
+
+HANDLERS: dict[str, TableHandler] = {
+    handler.table: handler
+    for handler in (MissionHandler(), MapItemHandler(), OverlayHandler(), MapItemOverlayHandler())
+}
+
+
+def _has_nul(value) -> bool:
+    """Postgres text and jsonb can't hold U+0000; refuse it instead of failing to store."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if "\x00" in item:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
+def parse_operation(index: int, raw) -> Operation:
+    if not isinstance(raw, dict):
+        raise invalid(index, f"Operation {index} isn't an object.")
+    envelope = OperationEnvelopeSerializer(data=raw)
+    if not envelope.is_valid():
+        raise invalid(index, f"Operation {index} is malformed: {_flatten(envelope.errors)}")
+    values = envelope.validated_data
+    if values["type"] not in HANDLERS:
+        raise invalid(index, f"Operation {index} has an unknown type.")
+    data = values.get("data") or {}
+    if values["op"] in ("PUT", "PATCH") and "data" not in raw:
+        raise invalid(index, f"Operation {index} has no data.")
+    if _has_nul(raw):
+        raise invalid(index, f"Operation {index} contains a null character.")
+    return Operation(index, values["op"], values["type"], values["id"], dict(data))
+
+
+def _missions_kept_for_others(user: User, operations: list[Operation]) -> set[uuid.UUID]:
+    """Missions this batch's owner deletes while another member row (active or departing)
+    exists: end_mission will soft delete them, so their children must stay."""
+    ids = {o.id for o in operations if o.type == "missions" and o.op == "DELETE"}
+    kept = set()
+    for mission in Mission.objects.select_for_update().filter(pk__in=ids, owner=user):
+        if mission.members.exclude(user=user).exists():
+            kept.add(mission.pk)
+    return kept
+
+
+def apply_batch(user: User, operations: list, *, batch_id: uuid.UUID) -> UploadResult:
+    parsed = [parse_operation(i, raw) for i, raw in enumerate(operations)]
+    with transaction.atomic():
+        ctx = Context(
+            user=user,
+            now_ms=int(time.time() * 1000),
+            batch_id=batch_id,
+            operations=operations,
+        )
+        ctx.kept_missions = _missions_kept_for_others(user, parsed)
+        for operation in parsed:
+            handler = HANDLERS[operation.type]
+            method = getattr(handler, operation.op.lower())
+            method(ctx, operation.index, operation.id, operation.data)
+    return UploadResult(set_aside=ctx.set_aside)
+
+
+def store_refusal(user: User, body: str, code: str, index: int | None, detail: str) -> None:
+    """Keep a refused batch. Called outside the batch's (rolled back) transaction."""
+    RefusedUpload.objects.create(
+        user=user,
+        body=body.replace("\x00", "\\u0000"),  # Postgres text can't hold NUL; JSON never has it
+        code=code,
+        index=index,
+        detail=detail,
+    )

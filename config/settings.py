@@ -187,6 +187,12 @@ ACCOUNT_DELETION_DAYS = int(os.environ.get("ACCOUNT_DELETION_DAYS", "30"))
 # internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.
 SILENCED_SYSTEM_CHECKS = ["security.W004", "security.W008"]
 
+# The sync upload accepts bodies up to SiteSettings.max_upload_bytes (10 MiB by default) and
+# must read anything a little bigger too, so one oversized operation is stored and refused
+# instead of cut off. Twice the default. Raising max_upload_bytes in the admin above half of
+# this needs this (and any proxy body limit) raised too, or bigger bodies get 413.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 10_485_760
+
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # Bearer JWTs only. The admin keeps Django session sign-in through the middleware; API

@@ -1,6 +1,7 @@
+from django.db import transaction
 from django.urls import path
 
-from .views import departures, invites, members
+from .views import departures, invites, members, upload
 
 urlpatterns = [
     path(
@@ -42,5 +43,12 @@ urlpatterns = [
         "departures/<uuid:mission_id>/ack/",
         departures.DepartureAckView.as_view(),
         name="departure-ack",
+    ),
+    # Never inside a request-wide transaction: a refused batch is rolled back, but the stored
+    # copy of it (RefusedUpload) must commit.
+    path(
+        "sync/upload/",
+        transaction.non_atomic_requests(upload.SyncUploadView.as_view()),
+        name="sync-upload",
     ),
 ]
