@@ -21,8 +21,9 @@ class EventPagination(CursorPagination):
 class MissionEventsView(ListAPIView):
     """The mission's event log, newest first. Active members only.
 
-    `since` filters on edit time, so for "since I last looked" the reliable marker is the id
-    cursor: offline edits can arrive later with older times."""
+    For "since I last looked" the reliable marker is the newest event id the device has seen,
+    sent back as `after_id`: ids always increase as events are received. `since` filters on
+    edit time, which isn't reliable for that: offline edits can arrive later with older times."""
 
     permission_classes = [IsAuthenticated, IsEmailConfirmed]
     serializer_class = EventSerializer
@@ -36,6 +37,8 @@ class MissionEventsView(ListAPIView):
         filters.is_valid(raise_exception=True)
         params = filters.validated_data
         events = MissionEvent.objects.filter(mission=mission)
+        if "after_id" in params:
+            events = events.filter(id__gt=params["after_id"])
         if "since" in params:
             events = events.filter(occurred_at__gte=params["since"])
         if "subject_id" in params:
@@ -46,9 +49,26 @@ class MissionEventsView(ListAPIView):
         return events
 
     @extend_schema(
+        description=(
+            "The mission's event log, newest first, cursor paginated. Active members only. To"
+            " catch up, send the newest event id you have seen as after_id."
+        ),
         parameters=[
             OpenApiParameter(
-                "since", int, description="Only events that occurred at or after this time (ms)."
+                "after_id",
+                int,
+                description=(
+                    "Only events received after the event with this id. The reliable"
+                    ' "since I last looked" marker: send the newest id you have seen.'
+                ),
+            ),
+            OpenApiParameter(
+                "since",
+                int,
+                description=(
+                    "Only events that occurred at or after this edit time (ms). Offline edits"
+                    " can arrive later with older times; use after_id to catch up."
+                ),
             ),
             OpenApiParameter("subject_id", str, description="Only events about this row."),
             OpenApiParameter("actor", str, description="Only events by this public ID."),

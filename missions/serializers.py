@@ -86,5 +86,8 @@ class EventFilterSerializer(serializers.Serializer):
     since = serializers.IntegerField(
         required=False, min_value=0, help_text="Only events that occurred at or after (ms)."
     )
+    after_id = serializers.IntegerField(
+        required=False, min_value=0, help_text="Only events with a larger id than this."
+    )
     subject_id = serializers.CharField(required=False, max_length=64)
     actor = serializers.CharField(required=False, max_length=32, help_text="A public ID.")

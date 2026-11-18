@@ -689,3 +689,25 @@ def test_cascaded_link_removal_is_logged():
         ("map_item_overlay", str(link_id), "Bridge → Phase 1"),
         ("overlay", str(first), "Phase 1"),
     ]
+
+
+def test_events_after_id():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    make_item(client, mission)
+    seen = MissionEvent.objects.filter(mission=mission).order_by("-id").first().id
+    # An offline edit arrives later with an older time: still "after" the last-seen id.
+    late = make_item(client, mission, t=now_ms() - 10_000_000)
+    res = client.get(events_url(mission), {"after_id": seen})
+    assert res.status_code == 200
+    assert [r["subject_id"] for r in res.json()["results"]] == [str(late)]
+    assert client.get(events_url(mission), {"after_id": "x"}).status_code == 400
+
+    from drf_spectacular.generators import SchemaGenerator
+
+    paths = SchemaGenerator().get_schema(request=None, public=True)["paths"]
+    params = {
+        p["name"]: p for p in paths["/api/v1/missions/{mission_id}/events/"]["get"]["parameters"]
+    }
+    assert params["after_id"]["schema"]["type"] == "integer"
