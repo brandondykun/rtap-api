@@ -554,3 +554,54 @@ def test_infinite_number_in_set_aside_operation_is_refused():
     assert res.json()["code"] == "invalid_operation"
     assert RefusedUpload.objects.get().body == body
     assert not SetAsideOperation.objects.exists()
+
+
+def test_duplicate_link_id_is_an_alias_of_the_existing_link():
+    from missions.models import MapItemOverlayAlias, MissionEvent
+
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    item_id, overlay_id, first_id, dup_id = (uuid.uuid4() for _ in range(4))
+    setup = [
+        op("PUT", "map_items", item_id, item_data(mission)),
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+        op("PUT", "map_item_overlays", first_id, link_data(mission, item_id, overlay_id)),
+    ]
+    assert upload(client_for(owner), setup).status_code == 200
+
+    # The member linked the same pair offline under their own id.
+    duplicate = [op("PUT", "map_item_overlays", dup_id, link_data(mission, item_id, overlay_id))]
+    client = client_for(member)
+    events_before = MissionEvent.objects.count()
+    for _ in range(2):  # the retry is a no-op too
+        res = upload(client, duplicate)
+        assert res.status_code == 200, res.json()
+        assert res.json() == {"set_aside": []}
+        assert list(MapItemOverlay.objects.values_list("pk", flat=True)) == [first_id]
+        assert MapItemOverlayAlias.objects.get().link_id == first_id
+    assert MissionEvent.objects.count() == events_before
+
+    # A PATCH of the alias id repeating the link is accepted, one that changes it refused.
+    res = upload(client, [op("PATCH", "map_item_overlays", dup_id, {"created_at": 1})])
+    assert res.status_code == 200, res.json()
+    other_item = uuid.uuid4()
+    res = upload(client, [op("PUT", "map_items", other_item, item_data(mission))])
+    assert res.status_code == 200
+    res = upload(
+        client, [op("PATCH", "map_item_overlays", dup_id, {"map_item_id": str(other_item)})]
+    )
+    refused(res, "forbidden_operation")
+
+    # The member removes the item from the overlay with their own id: the link goes.
+    res = upload(client, [op("DELETE", "map_item_overlays", dup_id)])
+    assert res.status_code == 200, res.json()
+    assert not MapItemOverlay.objects.exists()
+    assert not MapItemOverlayAlias.objects.exists()
+    deleted = MissionEvent.objects.filter(subject="map_item_overlay", action="deleted")
+    assert list(deleted.values_list("subject_id", "actor_public_id")) == [
+        (str(first_id), member.public_id)
+    ]
+    # Deleting either id again is a no-op.
+    for link_id in (dup_id, first_id):
+        assert upload(client, [op("DELETE", "map_item_overlays", link_id)]).status_code == 200
+    assert deleted.count() == 1

@@ -23,6 +23,7 @@ from .lifecycle import end_mission
 from .models import (
     MapItem,
     MapItemOverlay,
+    MapItemOverlayAlias,
     Mission,
     MissionMember,
     Overlay,
@@ -449,7 +450,11 @@ class OverlayHandler(ChildHandler):
 
 
 class MapItemOverlayHandler(ChildHandler):
-    """A link has nothing to edit: once it exists a PUT or PATCH may only repeat it."""
+    """A link has nothing to edit: once it exists a PUT or PATCH may only repeat it.
+
+    A PUT of a pair that already exists under another id (two members linked it offline) records
+    its id as an alias of that link; every later operation on the alias id applies to the link,
+    so a DELETE from either device removes it."""
 
     table = "map_item_overlays"
     subject = events.MAP_ITEM_OVERLAY
@@ -468,6 +473,16 @@ class MapItemOverlayHandler(ChildHandler):
             "sidc": item.sidc,
         }
 
+    def _locked(self, id):
+        row, mission = super()._locked(id)
+        if row is None:
+            link_id = (
+                MapItemOverlayAlias.objects.filter(pk=id).values_list("link_id", flat=True).first()
+            )
+            if link_id is not None:
+                return super()._locked(link_id)
+        return row, mission
+
     def _check_unchanged(self, index, row, values):
         super()._check_unchanged(index, row, values)
         for column in ("map_item_id", "overlay_id"):
@@ -482,8 +497,12 @@ class MapItemOverlayHandler(ChildHandler):
         if item is None or overlay is None:
             ctx.set_aside_operation(index, LINKED_ROW_DELETED, mission.pk)
             return
-        if MapItemOverlay.objects.filter(map_item=item, overlay=overlay).exists():
-            return  # the same pair under another id (two members linked it): already there
+        existing = MapItemOverlay.objects.filter(map_item=item, overlay=overlay).first()
+        if existing is not None:
+            # The same pair under another id (two members linked it): already there. Keep this
+            # id so the device's later DELETE of it removes the link. Nothing changed: no event.
+            MapItemOverlayAlias.objects.create(id=id, link=existing)
+            return
         link = MapItemOverlay.objects.create(
             id=id,
             mission=mission,

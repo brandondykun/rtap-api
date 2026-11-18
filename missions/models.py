@@ -92,6 +92,21 @@ class MapItemOverlay(models.Model):
         return str(self.pk)
 
 
+class MapItemOverlayAlias(models.Model):
+    """Another device's id for an existing link: two members linked the same item and overlay
+    offline, each under their own id. A DELETE or PATCH of the alias applies to the link, so
+    removing the item from the overlay on either device works. Server-only (not synced)."""
+
+    id = models.UUIDField(primary_key=True)
+    link = models.ForeignKey(MapItemOverlay, on_delete=models.CASCADE, related_name="aliases")
+
+    class Meta:
+        db_table = "map_item_overlay_aliases"
+
+    def __str__(self):
+        return f"{self.pk} -> {self.link_id}"
+
+
 class MissionMember(models.Model):
     class State(models.TextChoices):
         ACTIVE = "active"
