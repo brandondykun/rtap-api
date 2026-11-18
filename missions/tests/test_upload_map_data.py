@@ -786,3 +786,87 @@ def test_pruned_id_put_creates():
     assert res.status_code == 200, res.json()
     assert res.json() == {"set_aside": []}
     assert MapItem.objects.filter(pk=item.id).exists()
+
+
+@pytest.mark.parametrize("handler_name", ["MapItemHandler", "MapItemOverlayHandler"])
+def test_integrity_error_after_insert_is_not_retried(monkeypatch, handler_name):
+    """Only the insert's own IntegrityError is a create race; one from the event log isn't."""
+    from django.db import IntegrityError
+
+    from missions import upload as upload_module
+
+    handler_class = getattr(upload_module, handler_name)
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item = make_item(mission)
+    overlay = Overlay.objects.create(
+        id=uuid.uuid4(), mission=mission, name="Phase 1", sort_order=0,
+        created_by="x", created_at=1, updated_at=1,
+    )  # fmt: skip
+    calls = []
+
+    def log(self, *args, **kwargs):
+        raise IntegrityError("not a create race")
+
+    def locked(self, id):
+        calls.append(id)
+        return upload_module.ChildHandler._locked(self, id)
+
+    monkeypatch.setattr(handler_class, "log", log)
+    monkeypatch.setattr(handler_class, "_locked", locked)
+    if handler_name == "MapItemHandler":
+        operation = op("PUT", "map_items", uuid.uuid4(), item_data(mission))
+    else:
+        operation = op(
+            "PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item.id, overlay.id)
+        )
+    with pytest.raises(IntegrityError, match="not a create race"):
+        upload(client_for(owner), [operation])
+    assert len(calls) == 1
+
+
+def test_concurrent_alias_create_applies_as_repeat(monkeypatch):
+    from missions.models import MapItemOverlayAlias
+    from missions.upload import MapItemOverlayHandler
+
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item = make_item(mission)
+    overlay_id, link_id, alias_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    pair = link_data(mission, item.id, overlay_id)
+    setup = [
+        op("PUT", "overlays", overlay_id, overlay_data(mission)),
+        op("PUT", "map_item_overlays", link_id, pair),
+    ]
+    assert upload(client_for(owner), setup).status_code == 200
+    # Another upload records the same alias after this upload's read.
+    MapItemOverlayAlias.objects.create(id=alias_id, link_id=link_id)
+    real = MapItemOverlayHandler._locked
+    calls = []
+
+    def locked(self, id):
+        calls.append(id)
+        if len(calls) == 1:
+            return None, None  # the alias isn't visible to this upload's first read
+        return real(self, id)
+
+    monkeypatch.setattr(MapItemOverlayHandler, "_locked", locked)
+    res = upload(client_for(owner), [op("PUT", "map_item_overlays", alias_id, pair)])
+    assert res.status_code == 200, res.json()
+    assert res.json() == {"set_aside": []}
+    assert len(calls) == 2
+    assert MapItemOverlay.objects.count() == 1
+    assert list(MapItemOverlayAlias.objects.values_list("pk", "link_id")) == [(alias_id, link_id)]
+
+
+def test_second_create_race_reraises(monkeypatch):
+    from django.db import IntegrityError
+
+    from missions.upload import MapItemHandler
+
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item = make_item(mission)
+    monkeypatch.setattr(MapItemHandler, "_locked", lambda self, id: (None, None))
+    with pytest.raises(IntegrityError):
+        upload(client_for(owner), [op("PUT", "map_items", item.id, item_data(mission))])

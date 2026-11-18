@@ -297,6 +297,20 @@ class MissionHandler(TableHandler):
         end_mission(mission, ctx.user, occurred_at=delete_time(data, ctx.now_ms))
 
 
+class _CreateRace(IntegrityError):
+    """An insert lost a race with a concurrent insert of the same row; it was rolled back to
+    its savepoint. Only this is retried: any other IntegrityError is a real error."""
+
+
+def _insert(save) -> None:
+    """Run one insert in a savepoint, turning its IntegrityError into a `_CreateRace`."""
+    try:
+        with transaction.atomic():
+            save()
+    except IntegrityError as error:
+        raise _CreateRace(*error.args) from error
+
+
 def _uuid(value) -> uuid.UUID | None:
     try:
         return uuid.UUID(str(value))
@@ -385,7 +399,7 @@ class ChildHandler(TableHandler):
             return
         try:
             self.create(ctx, index, id, mission, values)
-        except IntegrityError:
+        except _CreateRace:
             if not retry:
                 raise
             self._put(ctx, index, id, data, retry=False)
@@ -399,7 +413,7 @@ class ChildHandler(TableHandler):
         return True
 
     def create(self, ctx: Context, index: int, id, mission: Mission, values: dict) -> None:
-        """Insert the row. A concurrent insert of the same id raises IntegrityError, with the
+        """Insert the row. A concurrent insert of the same id raises `_CreateRace`, with the
         insert rolled back to its savepoint."""
         row = self.model(id=id, mission=mission, created_at=values["created_at"])
         row.created_by = ctx.user.public_id
@@ -407,8 +421,7 @@ class ChildHandler(TableHandler):
             row.updated_by = ctx.user.public_id
         at = edit_time(values, ctx.now_ms)
         written = apply_fields(row, self._values(values), at)
-        with transaction.atomic():
-            row.save(force_insert=True)
+        _insert(lambda: row.save(force_insert=True))
         self.log_write(ctx, mission, row, events.CREATED, at, written)
 
     def patch(self, ctx, index, id, data):
@@ -540,17 +553,13 @@ class MapItemOverlayHandler(ChildHandler):
         if existing is not None:
             # The same pair under another id (two members linked it): already there. Keep this
             # id so the device's later DELETE of it removes the link. Nothing changed: no event.
-            with transaction.atomic():
-                MapItemOverlayAlias.objects.create(id=id, link=existing)
+            alias = MapItemOverlayAlias(id=id, link=existing)
+            _insert(lambda: alias.save(force_insert=True))
             return
-        with transaction.atomic():
-            link = MapItemOverlay.objects.create(
-                id=id,
-                mission=mission,
-                map_item=item,
-                overlay=overlay,
-                created_at=values["created_at"],
-            )
+        link = MapItemOverlay(
+            id=id, mission=mission, map_item=item, overlay=overlay, created_at=values["created_at"]
+        )
+        _insert(lambda: link.save(force_insert=True))
         at = edit_time(values, ctx.now_ms)  # a link's edit time is its created_at
         linked = {column: str(getattr(link, column)) for column in self.link_columns}
         self.log(ctx, mission, link, events.CREATED, at, self.link_columns, linked)
