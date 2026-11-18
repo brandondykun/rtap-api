@@ -1,3 +1,7 @@
+from collections.abc import Mapping
+from contextvars import ContextVar
+from types import MappingProxyType
+
 from django.db.models import Q
 from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
@@ -51,14 +55,51 @@ def drop_empty_deleted_mission(sender, instance, **kwargs):
     ).delete()
 
 
-def _record_deleted_row(sender, instance, **kwargs):
+# Missions being fully deleted, each with the origins (the object or queryset whose delete()
+# started it) of the deletes in progress. A child deleted by one of those deletes isn't
+# recorded on its own: the mission's single entry covers it.
+# Never mutated in place: each change sets a new mapping.
+_missions_being_deleted: ContextVar[Mapping] = ContextVar(
+    "missions_being_deleted", default=MappingProxyType({})
+)
+
+
+def _deleting(origin, mission_id=None) -> bool:
+    """`origin`'s delete is fully deleting `mission_id` (or, without one, some mission)."""
+    if origin is None:
+        return False
+    marks = _missions_being_deleted.get()
+    groups = marks.values() if mission_id is None else [marks.get(mission_id, ())]
+    return any(o is origin for origins in groups for o in origins)
+
+
+@receiver(pre_delete, sender=Mission, dispatch_uid="missions_mark_mission_deleting")
+def mark_mission_deleting(sender, instance, origin=None, **kwargs):
+    marks = _missions_being_deleted.get()
+    _missions_being_deleted.set({**marks, instance.pk: (*marks.get(instance.pk, ()), origin)})
+
+
+def _unmark_mission_deleting(mission_id, origin) -> None:
+    marks = dict(_missions_being_deleted.get())
+    rest = tuple(o for o in marks.pop(mission_id, ()) if o is not origin)
+    if rest:
+        marks[mission_id] = rest
+    _missions_being_deleted.set(marks)
+
+
+def _record_deleted_row(sender, instance, origin=None, **kwargs):
     table = deleted_rows.TABLES[sender]
     if sender is Mission:
-        # Children's post_delete runs first, so this also drops the cascade's entries.
-        deleted_rows.collapse_mission(instance.pk)
-        deleted_rows.record(table, instance.pk, instance.pk)
+        try:
+            # Children deleted earlier one by one were recorded: drop their entries too.
+            deleted_rows.collapse_mission(instance.pk)
+            deleted_rows.record(table, instance.pk, instance.pk)
+        finally:
+            _unmark_mission_deleting(instance.pk, origin)
         return
     if sender is MapItemOverlayAlias:
+        if _deleting(origin):
+            return  # its link's mission is being deleted by this same delete
         # The link may already be gone in a cascade.
         mission_id = (
             MapItemOverlay.objects.filter(pk=instance.link_id)
@@ -69,6 +110,8 @@ def _record_deleted_row(sender, instance, **kwargs):
             return
     else:
         mission_id = instance.mission_id
+        if _deleting(origin, mission_id):
+            return  # the mission is being deleted by this same delete
     deleted_rows.record(table, instance.pk, mission_id)
 
 

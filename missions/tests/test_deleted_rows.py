@@ -4,6 +4,8 @@ from io import StringIO
 
 import pytest
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import User
@@ -17,6 +19,7 @@ from missions.models import (
     MapItemOverlayAlias,
     Mission,
     MissionMember,
+    Overlay,
 )
 
 from .conftest import client_for, make_mission, make_user, upload
@@ -95,6 +98,121 @@ def test_fully_deleted_mission_collapses_to_one_entry():
     assert row.id == mission.id
     assert row.table == "missions"
     assert not MapItem.objects.filter(pk=item_id).exists()
+
+
+def seed_rows(mission, items, overlays=5):
+    """`items` items each linked to every overlay, and one alias per link."""
+    made = [
+        MapItem(
+            id=uuid.uuid4(),
+            mission=mission,
+            kind="point",
+            geometry="{}",
+            created_by="x",
+            updated_by="x",
+            created_at=1,
+            updated_at=1,
+        )  # fmt: skip
+        for _ in range(items)
+    ]
+    MapItem.objects.bulk_create(made)
+    layers = [
+        Overlay(
+            id=uuid.uuid4(),
+            mission=mission,
+            name="L",
+            sort_order=0,
+            created_by="x",
+            created_at=1,
+            updated_at=1,
+        )  # fmt: skip
+        for _ in range(overlays)
+    ]
+    Overlay.objects.bulk_create(layers)
+    links = [
+        MapItemOverlay(id=uuid.uuid4(), mission=mission, map_item=i, overlay=o, created_at=1)
+        for i in made
+        for o in layers
+    ]
+    MapItemOverlay.objects.bulk_create(links)
+    MapItemOverlayAlias.objects.bulk_create(
+        [MapItemOverlayAlias(id=uuid.uuid4(), link=link) for link in links]
+    )
+
+
+def delete_queries(items):
+    owner = make_user(f"o{items}@x.com")
+    mission = make_mission(owner)
+    seed_rows(mission, items)
+    with CaptureQueriesContext(connection) as captured:
+        Mission.objects.filter(pk=mission.pk).delete()
+    row = DeletedRow.objects.get(mission_id=mission.id)
+    assert (row.id, row.table) == (mission.id, "missions")
+    return len(captured), len(deleted_row_inserts(captured))
+
+
+def test_full_mission_delete_cost_does_not_grow_with_children():
+    small, small_inserts = delete_queries(5)
+    large, large_inserts = delete_queries(20)
+    assert (small_inserts, large_inserts) == (1, 1)  # only the mission's own entry
+    assert large == small
+
+
+def deleted_row_inserts(captured):
+    return [q for q in captured if "INSERT" in q["sql"] and "missions_deleted_rows" in q["sql"]]
+
+
+def child_entry_inserts(captured):
+    """Inserts of entries for a mission's rows rather than the mission itself."""
+    return [q for q in deleted_row_inserts(captured) if "'missions'" not in q["sql"]]
+
+
+def test_upload_mission_delete_inserts_one_entry():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    seed_rows(mission, 10)
+    with CaptureQueriesContext(connection) as captured:
+        res = upload(client_for(owner), [op("DELETE", "missions", mission.id)])
+    assert res.status_code == 200, res.json()
+    assert not Mission.objects.filter(pk=mission.pk).exists()
+    assert child_entry_inserts(captured) == []
+    assert len(deleted_row_inserts(captured)) == 1
+    assert list(DeletedRow.objects.values_list("pk", flat=True)) == [mission.id]
+
+
+def test_last_departure_ack_inserts_no_child_entries():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    seed_rows(mission, 10)
+    end_mission(mission)
+    with CaptureQueriesContext(connection) as captured:
+        acknowledge_departure(member, mission.id)
+    assert not Mission.objects.filter(pk=mission.pk).exists()
+    # The mission's own entry may be written twice (the empty-mission cleanup, then
+    # acknowledge_departure's own delete); its rows get none.
+    assert child_entry_inserts(captured) == []
+    assert list(DeletedRow.objects.values_list("pk", flat=True)) == [mission.id]
+
+
+def test_failed_mission_delete_leaves_child_deletes_recorded(monkeypatch):
+    """A mission delete that fails part way mustn't stop later child deletes being recorded."""
+    from django.db import transaction
+
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    item_id, _ = seed_item_with_links(owner, mission, links=0)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("delete failed")
+
+    monkeypatch.setattr(deleted_rows, "collapse_mission", fail)
+    with pytest.raises(RuntimeError), transaction.atomic():
+        Mission.objects.get(pk=mission.pk).delete()
+    monkeypatch.undo()
+    assert MapItem.objects.filter(pk=item_id).exists()
+
+    assert upload(client_for(owner), [op("DELETE", "map_items", item_id)]).status_code == 200
+    assert DeletedRow.objects.filter(id=item_id, table="map_items").exists()
 
 
 def test_last_departure_ack_records_mission():
