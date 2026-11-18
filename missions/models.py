@@ -180,3 +180,33 @@ class SetAsideOperation(models.Model):
 
     def __str__(self):
         return f"{self.reason} {self.pk}"
+
+
+class MissionEvent(models.Model):
+    """One change to a mission's shared data or membership, written in the same transaction.
+
+    Append-only. `subject` and `action` are open text (known values in `missions.events`), so a
+    new kind of shared thing needs no schema change. `id` always increases: a later alert sender
+    processes "everything after id N"."""
+
+    id = models.BigAutoField(primary_key=True)
+    mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="events")
+    actor_public_id = models.CharField(max_length=9)
+    occurred_at = models.BigIntegerField(help_text="The edit time, ms.")
+    received_at = models.DateTimeField(auto_now_add=True)
+    subject = models.CharField(max_length=32)
+    subject_id = models.CharField(max_length=64)
+    action = models.CharField(max_length=32)
+    fields = models.JSONField(default=list, help_text="The columns changed.")
+    values = models.JSONField(default=dict, help_text="The new values of those columns.")
+    target_public_id = models.CharField(max_length=9, blank=True)
+    subject_name = models.CharField(max_length=520, blank=True)
+    item_kind = models.CharField(max_length=32, blank=True)
+    sidc = models.CharField(max_length=32, blank=True)
+
+    class Meta:
+        db_table = "mission_events"
+        indexes = [models.Index(fields=["mission", "-id"], name="mission_events_mission_id_desc")]
+
+    def __str__(self):
+        return f"{self.subject} {self.action} {self.subject_id}"

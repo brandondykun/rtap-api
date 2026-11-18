@@ -1,7 +1,7 @@
 from django.db import transaction
 from django.urls import path
 
-from .views import departures, invites, members, upload
+from .views import departures, events, invites, members, upload
 
 urlpatterns = [
     path(
@@ -37,6 +37,11 @@ urlpatterns = [
         "missions/<uuid:mission_id>/members/<str:public_id>/remove/",
         members.MissionMemberRemoveView.as_view(),
         name="mission-member-remove",
+    ),
+    path(
+        "missions/<uuid:mission_id>/events/",
+        events.MissionEventsView.as_view(),
+        name="mission-events",
     ),
     path("departures/", departures.MyDeparturesView.as_view(), name="my-departures"),
     path(

@@ -9,7 +9,7 @@ from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
 from missions.access import is_owner, visible_mission_or_404
-from missions.lifecycle import remove_member
+from missions.lifecycle import leave_mission, remove_member
 from missions.models import Mission, MissionMember
 from missions.serializers import MemberSerializer, RemoveMemberSerializer
 
@@ -63,9 +63,7 @@ class MissionLeaveView(APIView):
             mission = visible_mission_or_404(request.user, mission_id)
             if is_owner(request.user, mission):
                 raise _owner_cannot_leave()
-            MissionMember.objects.filter(
-                mission=mission, user=request.user, state=MissionMember.State.ACTIVE
-            ).delete()
+            leave_mission(mission, request.user)
         return Response(status=204)
 
 
@@ -96,5 +94,7 @@ class MissionMemberRemoveView(APIView):
             )
             if member is None:
                 raise _not_found()
-            remove_member(mission, member, force=serializer.validated_data["force"])
+            remove_member(
+                mission, member, force=serializer.validated_data["force"], actor=request.user
+            )
         return Response(status=204)

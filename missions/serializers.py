@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from accounts.serializers import PublicUserSerializer
 
-from .models import MissionInvite, MissionMember
+from .models import MissionEvent, MissionInvite, MissionMember
 
 
 class InviteCreateSerializer(serializers.Serializer):
@@ -54,3 +54,37 @@ class DepartureSerializer(serializers.Serializer):
     mission_name = serializers.CharField()
     reason = serializers.ChoiceField(choices=MissionMember.Reason.choices)
     departed_at = serializers.DateTimeField()
+
+
+class EventSerializer(serializers.ModelSerializer):
+    fields = serializers.ListField(
+        child=serializers.CharField(), help_text="The columns changed (empty for a delete)."
+    )
+    values = serializers.DictField(help_text="The new values of those columns.")
+
+    class Meta:
+        model = MissionEvent
+        fields = [
+            "id",
+            "actor_public_id",
+            "occurred_at",
+            "received_at",
+            "subject",
+            "subject_id",
+            "action",
+            "fields",
+            "values",
+            "target_public_id",
+            "subject_name",
+            "item_kind",
+            "sidc",
+        ]
+        read_only_fields = fields
+
+
+class EventFilterSerializer(serializers.Serializer):
+    since = serializers.IntegerField(
+        required=False, min_value=0, help_text="Only events that occurred at or after (ms)."
+    )
+    subject_id = serializers.CharField(required=False, max_length=64)
+    actor = serializers.CharField(required=False, max_length=32, help_text="A public ID.")

@@ -1,0 +1,141 @@
+"""The mission event log: one row per change to a mission's shared data or membership.
+
+Every write path calls `record` inside the transaction that makes the change, so a rolled-back
+change leaves no event. Only what happened is logged: a create logs every value written, an
+update logs exactly the columns written (none -> no event), a delete logs a snapshot taken
+before the row goes.
+
+Conventions:
+- `actor_public_id`: the acting user's public ID.
+- `occurred_at`: an upload operation's edit time (ms); the server's clock for membership and
+  invite actions.
+- `invite` events: `subject_id` is the invite's id; `target_public_id` is always the invitee
+  (for `accepted`/`declined` the invitee is also the actor).
+- `member` events: `subject_id` is the member's public ID (stable across re-joins, and still
+  meaningful after a force removal deletes the row); `target_public_id` is that member too,
+  including `joined`/`left` where they are also the actor.
+"""
+
+import time
+
+from accounts.models import User
+
+from .models import Mission, MissionEvent
+
+MISSION = "mission"
+MAP_ITEM = "map_item"
+OVERLAY = "overlay"
+MAP_ITEM_OVERLAY = "map_item_overlay"
+MEMBER = "member"
+INVITE = "invite"
+
+CREATED = "created"
+UPDATED = "updated"
+DELETED = "deleted"
+SENT = "sent"
+ACCEPTED = "accepted"
+DECLINED = "declined"
+CANCELLED = "cancelled"
+JOINED = "joined"
+LEFT = "left"
+REMOVED = "removed"
+FORCE_REMOVED = "force_removed"
+
+SUBJECTS = (MISSION, MAP_ITEM, OVERLAY, MAP_ITEM_OVERLAY, INVITE, MEMBER)
+
+# The known actions per subject (the spec's table). Plain text in the database, not choices.
+ACTIONS = {
+    MISSION: (CREATED, UPDATED, DELETED),
+    MAP_ITEM: (CREATED, UPDATED, DELETED),
+    OVERLAY: (CREATED, UPDATED, DELETED),
+    MAP_ITEM_OVERLAY: (CREATED, DELETED),
+    INVITE: (SENT, ACCEPTED, DECLINED, CANCELLED),
+    MEMBER: (JOINED, LEFT, REMOVED, FORCE_REMOVED),
+}
+
+# Written alongside every change; never reported as a changed field.
+BOOKKEEPING = frozenset(
+    {"updated_at", "created_at", "created_by", "updated_by", "field_times", "mission_id"}
+)
+
+_NAME_MAX = MissionEvent._meta.get_field("subject_name").max_length
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def changed(columns) -> list[str]:
+    """The columns that count as a change (bookkeeping left out), in order."""
+    return [column for column in columns if column not in BOOKKEEPING]
+
+
+def snapshot(row, columns) -> dict:
+    """The row's current values of `columns`, JSON-ready."""
+    values = {}
+    for column in columns:
+        value = getattr(row, column)
+        values[column] = (
+            value if value is None or isinstance(value, int | float | str) else str(value)
+        )
+    return values
+
+
+def record(
+    mission: Mission,
+    actor: User | str | None,
+    *,
+    subject: str,
+    subject_id,
+    action: str,
+    occurred_at: int,
+    fields=(),
+    values=None,
+    target_public_id: str = "",
+    subject_name: str | None = "",
+    item_kind: str | None = "",
+    sidc: str | None = "",
+) -> None:
+    """Append one event. Call inside the transaction that makes the change."""
+    actor_public_id = actor.public_id if isinstance(actor, User) else (actor or "")
+    MissionEvent.objects.create(
+        mission_id=mission.pk,
+        actor_public_id=actor_public_id,
+        occurred_at=occurred_at,
+        subject=subject,
+        subject_id=str(subject_id),
+        action=action,
+        fields=list(fields),
+        values=dict(values or {}),
+        target_public_id=target_public_id or "",
+        subject_name=(subject_name or "")[:_NAME_MAX],
+        item_kind=item_kind or "",
+        sidc=sidc or "",
+    )
+
+
+def record_member(mission, actor, member: User, action: str) -> None:
+    record(
+        mission,
+        actor,
+        subject=MEMBER,
+        subject_id=member.public_id,
+        action=action,
+        occurred_at=now_ms(),
+        target_public_id=member.public_id,
+        subject_name=member.preferred_callsign,
+    )
+
+
+def record_invite(mission, actor, invite, action: str) -> None:
+    invitee = invite.invited_user
+    record(
+        mission,
+        actor,
+        subject=INVITE,
+        subject_id=invite.pk,
+        action=action,
+        occurred_at=now_ms(),
+        target_public_id=invitee.public_id,
+        subject_name=invitee.preferred_callsign,
+    )

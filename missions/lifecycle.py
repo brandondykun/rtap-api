@@ -2,11 +2,14 @@
 
 A removed member, or a member of a mission its owner deletes, becomes `departing`: the mission
 keeps syncing to them (read-only) until their device has copied it and acknowledges.
+
+Every change here is logged (`missions.events`) in the same transaction.
 """
 
 from django.db import transaction
 from django.utils import timezone
 
+from . import events
 from .models import Mission, MissionMember
 
 
@@ -14,17 +17,27 @@ def _lock(mission_id) -> Mission | None:
     return Mission.objects.select_for_update().filter(pk=mission_id).first()
 
 
-def end_mission(mission: Mission) -> None:
-    """Delete a mission for its owner.
+def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None) -> None:
+    """Delete a mission for its owner (`actor`, default the owner; a User or a public ID).
 
     With no member rows besides the owner's (active or departing) it is hard deleted. Otherwise
     it is soft deleted so the other devices can finish copying it: pending invites go, active
     members become departing, departing members keep their reason, and the owner's row goes.
+    Logs the mission's `deleted` event (a hard delete takes it with the rest of the log).
     """
     with transaction.atomic():
         locked = _lock(mission.pk)
         if locked is None:
             return
+        events.record(
+            locked,
+            actor if actor is not None else locked.owner,
+            subject=events.MISSION,
+            subject_id=locked.pk,
+            action=events.DELETED,
+            occurred_at=events.now_ms() if occurred_at is None else occurred_at,
+            subject_name=locked.name,
+        )
         others = locked.members.exclude(user_id=locked.owner_id)
         if not others.exists():
             locked.delete()
@@ -40,11 +53,19 @@ def end_mission(mission: Mission) -> None:
         locked.members.filter(user_id=locked.owner_id).delete()
 
 
-def remove_member(mission: Mission, member: MissionMember, *, force: bool) -> None:
-    """Force deletes the row; otherwise the member departs and keeps a read-only copy coming."""
+def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor=None) -> None:
+    """Force deletes the row; otherwise the member departs and keeps a read-only copy coming.
+    `actor` (default the owner) is logged as having removed them."""
     with transaction.atomic():
-        if _lock(mission.pk) is None:
+        locked = _lock(mission.pk)
+        if locked is None:
             return
+        events.record_member(
+            locked,
+            actor if actor is not None else locked.owner,
+            member.user,
+            events.FORCE_REMOVED if force else events.REMOVED,
+        )
         if force:
             member.delete()
             return
@@ -54,9 +75,26 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool) -> No
         member.save(update_fields=["state", "departure_reason", "departed_at"])
 
 
+def leave_mission(mission: Mission, user) -> bool:
+    """An active non-owner member leaves (the row goes at once). False if they weren't one."""
+    with transaction.atomic():
+        locked = _lock(mission.pk)
+        if locked is None:
+            return False
+        deleted, _ = MissionMember.objects.filter(
+            mission=locked, user=user, state=MissionMember.State.ACTIVE
+        ).delete()
+        if deleted:
+            events.record_member(locked, user, user, events.LEFT)
+        return bool(deleted)
+
+
 def acknowledge_departure(user, mission_id) -> None:
     """The user's device has copied the mission. Idempotent; a row that is active again (the
-    user was re-invited and rejoined) is left alone."""
+    user was re-invited and rejoined) is left alone.
+
+    Not logged: the membership already ended (and was logged) when the member was removed or
+    the mission deleted; this only lets the departing device stop receiving the mission."""
     with transaction.atomic():
         mission = _lock(mission_id)
         if mission is None:

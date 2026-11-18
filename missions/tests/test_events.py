@@ -1,0 +1,642 @@
+import time
+import uuid
+
+import pytest
+
+from accounts.lifecycle import purge
+from missions.events import ACTIONS, SUBJECTS
+from missions.models import MissionEvent, MissionInvite, MissionMember
+
+from .conftest import client_for, make_mission, make_user, upload
+
+pytestmark = pytest.mark.django_db
+
+GEOMETRY = '{"type": "Point", "coordinates": [1.5, -2.0]}'
+SIDC = "10031000001211000000"
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def op(kind, table, row_id, data=None):
+    operation = {"op": kind, "type": table, "id": str(row_id)}
+    if data is not None:
+        operation["data"] = data
+    return operation
+
+
+def mission_data(name="Op", t=None):
+    t = now_ms() if t is None else t
+    return {"name": name, "created_at": t, "updated_at": t}
+
+
+def item_data(mission, t=None, **extra):
+    t = now_ms() if t is None else t
+    data = {
+        "mission_id": str(mission.id),
+        "kind": "point",
+        "geometry": GEOMETRY,
+        "sidc": SIDC,
+        "name": "Bridge",
+        "notes": None,
+        "style": None,
+        "elevation_m": 12.5,
+        "threat_range_m": None,
+        "horizontal_range_m": None,
+        "vertical_range_ft": None,
+        "created_at": t,
+        "updated_at": t,
+    }
+    return {**data, **extra}
+
+
+def overlay_data(mission, name="Phase 1", t=None):
+    t = now_ms() if t is None else t
+    return {
+        "mission_id": str(mission.id),
+        "name": name,
+        "sort_order": 0,
+        "created_at": t,
+        "updated_at": t,
+    }
+
+
+def link_data(mission, item_id, overlay_id, t=None):
+    return {
+        "mission_id": str(mission.id),
+        "map_item_id": str(item_id),
+        "overlay_id": str(overlay_id),
+        "created_at": now_ms() if t is None else t,
+    }
+
+
+def ok(res):
+    assert res.status_code == 200, res.json()
+    return res.json()
+
+
+def events_url(mission):
+    return f"/api/v1/missions/{mission.id}/events/"
+
+
+def new_events(after_id=0):
+    return list(MissionEvent.objects.filter(id__gt=after_id).order_by("id"))
+
+
+def last_id():
+    row = MissionEvent.objects.order_by("-id").first()
+    return row.id if row else 0
+
+
+def make_item(client, mission, t=None, **extra):
+    item_id = uuid.uuid4()
+    ok(upload(client, [op("PUT", "map_items", item_id, item_data(mission, t, **extra))]))
+    return item_id
+
+
+def make_overlay(client, mission, name="Phase 1"):
+    overlay_id = uuid.uuid4()
+    ok(upload(client, [op("PUT", "overlays", overlay_id, overlay_data(mission, name))]))
+    return overlay_id
+
+
+def test_upload_logs_changes():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    t = now_ms() - 10_000
+    item_id = make_item(client, mission, t=t)
+
+    [created] = new_events()
+    assert created.mission_id == mission.id
+    assert (created.subject, created.action) == ("map_item", "created")
+    assert created.subject_id == str(item_id)
+    assert created.actor_public_id == owner.public_id
+    assert created.occurred_at == t
+    assert created.subject_name == "Bridge"
+    assert created.item_kind == "point"
+    assert created.sidc == SIDC
+    assert created.fields == [
+        "kind",
+        "geometry",
+        "sidc",
+        "name",
+        "notes",
+        "style",
+        "elevation_m",
+        "threat_range_m",
+        "horizontal_range_m",
+        "vertical_range_ft",
+    ]
+    assert created.values["geometry"] == GEOMETRY
+    assert created.values["elevation_m"] == 12.5
+    assert created.values["notes"] is None
+
+    mark = last_id()
+    moved = '{"type": "Point", "coordinates": [3, 4]}'
+    ok(
+        upload(
+            client, [op("PATCH", "map_items", item_id, {"geometry": moved, "updated_at": t + 1})]
+        )
+    )
+    [updated] = new_events(mark)
+    assert updated.action == "updated"
+    assert updated.fields == ["geometry"]
+    assert updated.values == {"geometry": moved}
+    assert updated.occurred_at == t + 1
+    assert (updated.subject_name, updated.item_kind, updated.sidc) == ("Bridge", "point", SIDC)
+
+    mark = last_id()
+    ok(upload(client, [op("DELETE", "map_items", item_id)]))
+    [deleted] = new_events(mark)
+    assert deleted.action == "deleted"
+    assert (deleted.subject_name, deleted.item_kind, deleted.sidc) == ("Bridge", "point", SIDC)
+    assert deleted.fields == []
+
+    mark = last_id()
+    ok(upload(client, [op("DELETE", "map_items", item_id)]))  # retry: already gone
+    assert new_events(mark) == []
+
+
+def test_nothing_logged_when_nothing_changed():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    client = client_for(owner)
+    t = now_ms() - 10_000
+    item_id = make_item(client, mission, t=t)
+    mark = last_id()
+
+    # Refused batch (bad geometry).
+    res = upload(client, [op("PUT", "map_items", uuid.uuid4(), item_data(mission, geometry="{"))])
+    assert res.status_code == 422
+    # Set aside: PATCH of a row that is gone.
+    body = ok(upload(client, [op("PATCH", "map_items", uuid.uuid4(), {"name": "X"})]))
+    assert body["set_aside"]
+    # Every column loses to a newer edit.
+    ok(upload(client, [op("PATCH", "map_items", item_id, {"name": "Old", "updated_at": t - 5})]))
+    # A PUT that repeats an item with an older edit time writes nothing.
+    ok(upload(client, [op("PUT", "map_items", item_id, item_data(mission, t=t - 5))]))
+    # A member touching only updated_at.
+    ok(upload(client_for(member), [op("PATCH", "missions", mission.id, {"updated_at": now_ms()})]))
+    assert new_events(mark) == []
+
+
+def test_batch_rollback_logs_nothing():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    mark = last_id()
+    res = upload(
+        client_for(owner),
+        [
+            op("PUT", "map_items", uuid.uuid4(), item_data(mission)),
+            op("PUT", "overlays", uuid.uuid4(), overlay_data(mission)),
+            op("PATCH", "missions", mission.id, {"name": "Renamed", "updated_at": now_ms()}),
+            op("PUT", "map_items", uuid.uuid4(), item_data(mission, geometry="not json")),
+        ],
+    )
+    assert res.status_code == 422
+    assert new_events(mark) == []
+
+
+def test_link_event_names():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    item_id = make_item(client, mission)
+    overlay_id = make_overlay(client, mission)
+    link_id = uuid.uuid4()
+    mark = last_id()
+    ok(
+        upload(
+            client,
+            [op("PUT", "map_item_overlays", link_id, link_data(mission, item_id, overlay_id))],
+        )
+    )
+    [created] = new_events(mark)
+    assert (created.subject, created.action) == ("map_item_overlay", "created")
+    assert created.subject_id == str(link_id)
+    assert created.subject_name == "Bridge → Phase 1"
+    assert created.fields == ["map_item_id", "overlay_id"]
+    assert created.values == {"map_item_id": str(item_id), "overlay_id": str(overlay_id)}
+
+    mark = last_id()
+    # A repeat of the link, and the same pair under another id: nothing new happened.
+    ok(
+        upload(
+            client,
+            [op("PUT", "map_item_overlays", link_id, link_data(mission, item_id, overlay_id))],
+        )
+    )
+    ok(
+        upload(
+            client,
+            [op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item_id, overlay_id))],
+        )
+    )
+    assert new_events(mark) == []
+
+    ok(upload(client, [op("DELETE", "map_item_overlays", link_id)]))
+    [deleted] = new_events(mark)
+    assert deleted.action == "deleted"
+    assert deleted.subject_name == "Bridge → Phase 1"
+
+
+def invite(client, mission, public_id):
+    url = f"/api/v1/missions/{mission.id}/invites/"
+    return client.post(url, {"public_id": public_id}, format="json")
+
+
+def test_membership_events():
+    owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
+    mission = make_mission(owner)
+    oc, ac, bc = client_for(owner), client_for(a), client_for(b)
+
+    assert invite(oc, mission, a.public_id).status_code == 201
+    [sent] = new_events()
+    invite_id = MissionInvite.objects.get(invited_user=a).pk
+    assert (sent.subject, sent.action, sent.subject_id) == ("invite", "sent", str(invite_id))
+    assert (sent.actor_public_id, sent.target_public_id) == (owner.public_id, a.public_id)
+
+    mark = last_id()
+    assert ac.post(f"/api/v1/invites/{invite_id}/accept/").status_code == 200
+    accepted, joined = new_events(mark)
+    assert (accepted.subject, accepted.action) == ("invite", "accepted")
+    assert accepted.subject_id == str(invite_id)
+    assert accepted.actor_public_id == a.public_id
+    assert (joined.subject, joined.action) == ("member", "joined")
+    assert joined.subject_id == a.public_id
+    assert (joined.actor_public_id, joined.target_public_id) == (a.public_id, a.public_id)
+
+    invite(oc, mission, b.public_id)
+    invite_id = MissionInvite.objects.get(invited_user=b).pk
+    mark = last_id()
+    assert bc.post(f"/api/v1/invites/{invite_id}/decline/").status_code == 204
+    [declined] = new_events(mark)
+    assert (declined.action, declined.actor_public_id) == ("declined", b.public_id)
+    assert declined.target_public_id == b.public_id
+
+    invite(ac, mission, b.public_id)
+    invite_id = MissionInvite.objects.get(invited_user=b).pk
+    mark = last_id()
+    assert oc.delete(f"/api/v1/missions/{mission.id}/invites/{invite_id}/").status_code == 204
+    [cancelled] = new_events(mark)
+    assert (cancelled.action, cancelled.actor_public_id) == ("cancelled", owner.public_id)
+    assert (cancelled.subject_id, cancelled.target_public_id) == (str(invite_id), b.public_id)
+
+    mark = last_id()
+    assert ac.post(f"/api/v1/missions/{mission.id}/leave/").status_code == 204
+    [left] = new_events(mark)
+    assert (left.subject, left.action, left.subject_id) == ("member", "left", a.public_id)
+    assert (left.actor_public_id, left.target_public_id) == (a.public_id, a.public_id)
+
+    MissionMember.objects.create(mission=mission, user=a)
+    MissionMember.objects.create(mission=mission, user=b)
+    mark = last_id()
+    url = f"/api/v1/missions/{mission.id}/members/"
+    assert oc.post(f"{url}{a.public_id}/remove/", {}, format="json").status_code == 204
+    assert oc.post(f"{url}{b.public_id}/remove/", {"force": True}, format="json").status_code == 204
+    removed, forced = new_events(mark)
+    assert (removed.action, removed.subject_id, removed.target_public_id) == (
+        "removed",
+        a.public_id,
+        a.public_id,
+    )
+    assert removed.actor_public_id == owner.public_id
+    assert (forced.action, forced.subject_id) == ("force_removed", b.public_id)
+
+    MissionMember.objects.create(mission=mission, user=b)
+    mark = last_id()
+    ok(upload(oc, [op("DELETE", "missions", mission.id)]))
+    [deleted] = new_events(mark)
+    assert (deleted.subject, deleted.action) == ("mission", "deleted")
+    assert (deleted.subject_id, deleted.subject_name) == (str(mission.id), "Op")
+    assert deleted.actor_public_id == owner.public_id
+
+
+def test_owner_delete_ignores_children_and_logs_the_mission():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    client = client_for(owner)
+    item_id = make_item(client, mission)
+    mark = last_id()
+    ok(upload(client, [op("DELETE", "map_items", item_id), op("DELETE", "missions", mission.id)]))
+    [deleted] = new_events(mark)
+    assert (deleted.subject, deleted.action) == ("mission", "deleted")
+
+
+def test_owner_purge_logs_mission_deleted():
+    owner, member = make_user("o@x.com"), make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    owner_pid = owner.public_id
+    mark = last_id()
+    assert purge(owner) is True
+    [deleted] = new_events(mark)
+    assert (deleted.subject, deleted.action, deleted.mission_id) == (
+        "mission",
+        "deleted",
+        mission.id,
+    )
+    assert deleted.actor_public_id == owner_pid
+
+
+def test_hard_deleted_mission_takes_its_events():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    make_item(client_for(owner), mission)
+    ok(upload(client_for(owner), [op("DELETE", "missions", mission.id)]))
+    assert not MissionEvent.objects.filter(mission_id=mission.id).exists()
+
+
+# One driver per row of the spec's subject/action table. Each performs the action through its
+# real endpoint (or upload op) and returns the event's expected subject_id.
+
+
+def _setup():
+    owner, member, other = make_user("o@x.com"), make_user("m@x.com"), make_user("t@x.com")
+    mission = make_mission(owner, members=[member])
+    return owner, member, other, mission
+
+
+def _invite_other(owner, other, mission):
+    assert invite(client_for(owner), mission, other.public_id).status_code == 201
+    return MissionInvite.objects.get(invited_user=other)
+
+
+def drive_mission_created(owner, member, other, mission):
+    mission_id = uuid.uuid4()
+    ok(upload(client_for(owner), [op("PUT", "missions", mission_id, mission_data())]))
+    return str(mission_id)
+
+
+def drive_mission_updated(owner, member, other, mission):
+    data = {"name": "Renamed", "updated_at": now_ms()}
+    ok(upload(client_for(owner), [op("PATCH", "missions", mission.id, data)]))
+    return str(mission.id)
+
+
+def drive_mission_deleted(owner, member, other, mission):
+    ok(upload(client_for(owner), [op("DELETE", "missions", mission.id)]))
+    return str(mission.id)
+
+
+def drive_map_item_created(owner, member, other, mission):
+    return str(make_item(client_for(member), mission))
+
+
+def drive_map_item_updated(owner, member, other, mission):
+    item_id = make_item(client_for(owner), mission, t=now_ms() - 1000)
+    ok(upload(client_for(member), [op("PATCH", "map_items", item_id, {"name": "Ford"})]))
+    return str(item_id)
+
+
+def drive_map_item_deleted(owner, member, other, mission):
+    item_id = make_item(client_for(owner), mission)
+    ok(upload(client_for(member), [op("DELETE", "map_items", item_id)]))
+    return str(item_id)
+
+
+def drive_overlay_created(owner, member, other, mission):
+    return str(make_overlay(client_for(member), mission))
+
+
+def drive_overlay_updated(owner, member, other, mission):
+    overlay_id = uuid.uuid4()
+    data = overlay_data(mission, t=now_ms() - 1000)
+    ok(upload(client_for(owner), [op("PUT", "overlays", overlay_id, data)]))
+    ok(upload(client_for(member), [op("PATCH", "overlays", overlay_id, {"name": "Phase 2"})]))
+    return str(overlay_id)
+
+
+def drive_overlay_deleted(owner, member, other, mission):
+    overlay_id = make_overlay(client_for(owner), mission)
+    ok(upload(client_for(member), [op("DELETE", "overlays", overlay_id)]))
+    return str(overlay_id)
+
+
+def drive_map_item_overlay_created(owner, member, other, mission):
+    client = client_for(member)
+    item_id, overlay_id = make_item(client, mission), make_overlay(client, mission)
+    link_id = uuid.uuid4()
+    data = link_data(mission, item_id, overlay_id)
+    ok(upload(client, [op("PUT", "map_item_overlays", link_id, data)]))
+    return str(link_id)
+
+
+def drive_map_item_overlay_deleted(owner, member, other, mission):
+    link_id = drive_map_item_overlay_created(owner, member, other, mission)
+    ok(upload(client_for(member), [op("DELETE", "map_item_overlays", link_id)]))
+    return link_id
+
+
+def drive_invite_sent(owner, member, other, mission):
+    return str(_invite_other(owner, other, mission).pk)
+
+
+def drive_invite_accepted(owner, member, other, mission):
+    invite_id = _invite_other(owner, other, mission).pk
+    assert client_for(other).post(f"/api/v1/invites/{invite_id}/accept/").status_code == 200
+    return str(invite_id)
+
+
+def drive_invite_declined(owner, member, other, mission):
+    invite_id = _invite_other(owner, other, mission).pk
+    assert client_for(other).post(f"/api/v1/invites/{invite_id}/decline/").status_code == 204
+    return str(invite_id)
+
+
+def drive_invite_cancelled(owner, member, other, mission):
+    invite_id = _invite_other(owner, other, mission).pk
+    url = f"/api/v1/missions/{mission.id}/invites/{invite_id}/"
+    assert client_for(owner).delete(url).status_code == 204
+    return str(invite_id)
+
+
+def drive_member_joined(owner, member, other, mission):
+    drive_invite_accepted(owner, member, other, mission)
+    return other.public_id
+
+
+def drive_member_left(owner, member, other, mission):
+    assert client_for(member).post(f"/api/v1/missions/{mission.id}/leave/").status_code == 204
+    return member.public_id
+
+
+def _remove(owner, member, mission, force):
+    url = f"/api/v1/missions/{mission.id}/members/{member.public_id}/remove/"
+    assert client_for(owner).post(url, {"force": force}, format="json").status_code == 204
+    return member.public_id
+
+
+def drive_member_removed(owner, member, other, mission):
+    return _remove(owner, member, mission, force=False)
+
+
+def drive_member_force_removed(owner, member, other, mission):
+    return _remove(owner, member, mission, force=True)
+
+
+TABLE_ROWS = [(subject, action) for subject in SUBJECTS for action in ACTIONS[subject]]
+
+
+def test_constants_match_the_spec_table():
+    assert ACTIONS == {
+        "mission": ("created", "updated", "deleted"),
+        "map_item": ("created", "updated", "deleted"),
+        "overlay": ("created", "updated", "deleted"),
+        "map_item_overlay": ("created", "deleted"),
+        "invite": ("sent", "accepted", "declined", "cancelled"),
+        "member": ("joined", "left", "removed", "force_removed"),
+    }
+
+
+@pytest.mark.parametrize(("subject", "action"), TABLE_ROWS)
+def test_every_action_is_logged(subject, action):
+    owner, member, other, mission = _setup()
+    driver = globals()[f"drive_{subject}_{action}"]
+    mark = last_id()
+    subject_id = driver(owner, member, other, mission)
+    matching = [
+        e
+        for e in new_events(mark)
+        if (e.subject, e.action, e.subject_id) == (subject, action, subject_id)
+    ]
+    assert len(matching) == 1
+
+
+def test_overlay_and_mission_events():
+    owner = make_user("o@x.com")
+    client = client_for(owner)
+    mission_id = uuid.uuid4()
+    t = now_ms() - 10_000
+    ok(upload(client, [op("PUT", "missions", mission_id, mission_data("Alpha", t))]))
+    [created] = new_events()
+    assert (created.subject, created.action, created.subject_id) == (
+        "mission",
+        "created",
+        str(mission_id),
+    )
+    assert created.fields == ["name"]
+    assert created.values == {"name": "Alpha"}
+    assert created.subject_name == "Alpha"
+    assert created.occurred_at == t
+
+    mark = last_id()
+    ok(
+        upload(
+            client, [op("PATCH", "missions", mission_id, {"name": "Bravo", "updated_at": t + 1})]
+        )
+    )
+    [renamed] = new_events(mark)
+    assert (renamed.action, renamed.fields, renamed.values) == (
+        "updated",
+        ["name"],
+        {"name": "Bravo"},
+    )
+    assert renamed.subject_name == "Bravo"
+
+    from missions.models import Mission
+
+    mission = Mission.objects.get(pk=mission_id)
+    mark = last_id()
+    overlay_id = make_overlay(client, mission)
+    [o_created] = new_events(mark)
+    assert (o_created.subject, o_created.action) == ("overlay", "created")
+    assert o_created.fields == ["name", "sort_order"]
+    assert o_created.values == {"name": "Phase 1", "sort_order": 0}
+
+    mark = last_id()
+    ok(upload(client, [op("PATCH", "overlays", overlay_id, {"name": "Phase 2"})]))
+    [o_renamed] = new_events(mark)
+    assert (o_renamed.action, o_renamed.values, o_renamed.subject_name) == (
+        "updated",
+        {"name": "Phase 2"},
+        "Phase 2",
+    )
+
+    mark = last_id()
+    ok(upload(client, [op("DELETE", "overlays", overlay_id)]))
+    [o_deleted] = new_events(mark)
+    assert (o_deleted.action, o_deleted.subject_name) == ("deleted", "Phase 2")
+
+
+def test_events_endpoint():
+    owner, member, outsider = make_user("o@x.com"), make_user("m@x.com"), make_user("x@x.com")
+    mission = make_mission(owner, members=[member])
+    oc, mc = client_for(owner), client_for(member)
+    base = now_ms() - 100_000
+    item_ids = [make_item(oc, mission, t=base + i) for i in range(3)]
+    member_item = make_item(mc, mission, t=base + 10)
+
+    res = mc.get(events_url(mission))
+    assert res.status_code == 200
+    body = res.json()
+    results = body["results"]
+    assert [r["subject_id"] for r in results] == [
+        str(i) for i in [member_item, *reversed(item_ids)]
+    ]
+    first = results[0]
+    assert "mission" not in first
+    assert set(first) >= {
+        "id",
+        "actor_public_id",
+        "occurred_at",
+        "received_at",
+        "subject",
+        "subject_id",
+        "action",
+        "fields",
+        "values",
+        "target_public_id",
+        "subject_name",
+        "item_kind",
+        "sidc",
+    }
+
+    res = mc.get(events_url(mission), {"since": base + 2})
+    assert [r["subject_id"] for r in res.json()["results"]] == [str(member_item), str(item_ids[2])]
+    res = mc.get(events_url(mission), {"subject_id": str(item_ids[1])})
+    assert [r["subject_id"] for r in res.json()["results"]] == [str(item_ids[1])]
+    res = mc.get(events_url(mission), {"actor": member.public_id})
+    assert [r["subject_id"] for r in res.json()["results"]] == [str(member_item)]
+    assert mc.get(events_url(mission), {"since": "soon"}).status_code == 400
+
+    # Cursor paging walks every event once, newest first.
+    seen, url = [], events_url(mission) + "?page_size=2"
+    pages = 0
+    while url:
+        page = mc.get(url).json()
+        seen += [r["id"] for r in page["results"]]
+        url, pages = page["next"], pages + 1
+    assert seen == sorted(
+        MissionEvent.objects.filter(mission=mission).values_list("id", flat=True), reverse=True
+    )
+    assert pages > 1
+
+    assert client_for(outsider).get(events_url(mission)).status_code == 404
+    missing = type("M", (), {"id": uuid.uuid4()})
+    assert mc.get(events_url(missing)).status_code == 404
+    ok(upload(oc, [op("DELETE", "missions", mission.id)]))  # soft deleted: member departs
+    assert MissionEvent.objects.filter(mission=mission).exists()
+    assert mc.get(events_url(mission)).status_code == 404
+    assert oc.get(events_url(mission)).status_code == 404
+
+
+def test_ids_increase():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    first, second, third = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    ok(
+        upload(
+            client,
+            [
+                op("PUT", "map_items", first, item_data(mission)),
+                op("PUT", "map_items", second, item_data(mission)),
+            ],
+        )
+    )
+    ok(upload(client, [op("PUT", "map_items", third, item_data(mission))]))
+    events = new_events()
+    assert [e.subject_id for e in events] == [str(first), str(second), str(third)]
+    assert [e.id for e in events] == sorted(e.id for e in events)

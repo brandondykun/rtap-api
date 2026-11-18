@@ -11,7 +11,7 @@ from .models import Mission, MissionMember
 def end_owned_missions(sender, instance, **kwargs):
     """Deleting an account is the owner deleting their missions."""
     for mission in Mission.objects.filter(owner=instance, deleted_at__isnull=True):
-        end_mission(mission)
+        end_mission(mission, instance.public_id)
 
 
 @receiver(post_delete, sender=MissionMember, dispatch_uid="missions_drop_empty_deleted")

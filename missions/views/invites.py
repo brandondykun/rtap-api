@@ -11,6 +11,7 @@ from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
 from core.site_settings import get_site_settings
+from missions import events
 from missions.access import is_owner, seats_used, visible_mission_or_404
 from missions.models import Mission, MissionInvite, MissionMember
 from missions.permissions import CanShare
@@ -100,6 +101,7 @@ class MissionInvitesView(ThrottledView):
             created = MissionInvite.objects.create(
                 mission=mission, invited_user=invitee, invited_by=request.user
             )
+            events.record_invite(mission, request.user, created, events.SENT)
         created = _invite_queryset().get(pk=created.pk)
         return Response(InviteSerializer(created).data, status=201)
 
@@ -111,15 +113,21 @@ class MissionInviteDetailView(APIView):
         responses={204: None, **error_responses(401, 403, 404)},
     )
     def delete(self, request, mission_id, invite_id):
-        mission = visible_mission_or_404(request.user, mission_id)
-        invite = MissionInvite.objects.filter(pk=invite_id, mission=mission).first()
-        if invite is None:
-            raise _not_found()
-        if invite.invited_by_id != request.user.pk and not is_owner(request.user, mission):
-            raise ApiError(
-                "not_mission_owner", "Only the sender or the mission owner can cancel.", 403
+        with transaction.atomic():
+            mission = visible_mission_or_404(request.user, mission_id)
+            invite = (
+                MissionInvite.objects.select_related("invited_user")
+                .filter(pk=invite_id, mission=mission)
+                .first()
             )
-        invite.delete()
+            if invite is None:
+                raise _not_found()
+            if invite.invited_by_id != request.user.pk and not is_owner(request.user, mission):
+                raise ApiError(
+                    "not_mission_owner", "Only the sender or the mission owner can cancel.", 403
+                )
+            events.record_invite(mission, request.user, invite, events.CANCELLED)
+            invite.delete()
         return Response(status=204)
 
 
@@ -149,14 +157,18 @@ class InviteAcceptView(APIView):
         with transaction.atomic():
             invite = _my_invite_or_404(request.user, invite_id)
             mission = _lock_live_mission(invite.mission_id)
-            membership, created = MissionMember.objects.get_or_create(
+            membership, joined = MissionMember.objects.get_or_create(
                 mission=mission, user=request.user
             )
-            if not created and membership.state != MissionMember.State.ACTIVE:
+            if not joined and membership.state != MissionMember.State.ACTIVE:
                 membership.state = MissionMember.State.ACTIVE
                 membership.departure_reason = ""
                 membership.departed_at = None
                 membership.save(update_fields=["state", "departure_reason", "departed_at"])
+                joined = True
+            events.record_invite(mission, request.user, invite, events.ACCEPTED)
+            if joined:
+                events.record_member(mission, request.user, request.user, events.JOINED)
             invite.delete()
         return Response(InviteAcceptedSerializer({"mission_id": mission.pk}).data)
 
@@ -169,8 +181,9 @@ class InviteDeclineView(APIView):
         responses={204: None, **error_responses(401, 403, 404)},
     )
     def post(self, request, invite_id):
-        invite = _my_invite_or_404(request.user, invite_id)
-        if invite.mission.deleted_at is not None:
-            raise _not_found()
-        invite.delete()
+        with transaction.atomic():
+            invite = _my_invite_or_404(request.user, invite_id)
+            mission = _lock_live_mission(invite.mission_id)
+            events.record_invite(mission, request.user, invite, events.DECLINED)
+            invite.delete()
         return Response(status=204)

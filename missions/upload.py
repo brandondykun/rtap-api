@@ -17,6 +17,7 @@ from django.db import models, transaction
 from accounts.models import User
 from core.exceptions import ApiError
 
+from . import events
 from .field_times import apply_fields, edit_time
 from .lifecycle import end_mission
 from .models import (
@@ -135,6 +136,15 @@ def require_member(ctx: Context, index: int, mission: Mission) -> None:
         raise forbidden(index)
 
 
+def delete_time(data: dict, now_ms: int) -> int:
+    """A DELETE's edit time: its `updated_at` when the device sent a usable one (DELETE data
+    isn't validated), else the server's clock."""
+    at = data.get("updated_at")
+    if isinstance(at, int) and not isinstance(at, bool):
+        return min(at, now_ms)
+    return now_ms
+
+
 def validated(index: int, serializer_class, data: dict, *, partial: bool) -> dict:
     serializer = serializer_class(data=data, partial=partial)
     if not serializer.is_valid():
@@ -150,9 +160,36 @@ def _flatten(errors) -> str:
 
 class TableHandler:
     """The rules for one shared table. Each method applies one operation or raises a 422
-    `ApiError`; `id` is the row's UUID and `data` the operation's data ({} when absent)."""
+    `ApiError`; `id` is the row's UUID and `data` the operation's data ({} when absent).
+
+    Every change it makes is logged (`missions.events`) in the batch's transaction; an
+    operation that changes nothing logs nothing."""
 
     table: str
+    subject: str
+
+    def details(self, row) -> dict:
+        """Display snapshots for the row's events: subject_name, item_kind, sidc."""
+        return {"subject_name": row.name}
+
+    def log(self, ctx, mission, row, action: str, at: int, columns=(), values=None) -> None:
+        events.record(
+            mission,
+            ctx.user,
+            subject=self.subject,
+            subject_id=row.pk,
+            action=action,
+            occurred_at=at,
+            fields=columns,
+            values=events.snapshot(row, columns) if values is None else values,
+            **self.details(row),
+        )
+
+    def log_write(self, ctx, mission, row, action: str, at: int, written) -> None:
+        """Log a create (every value written) or an update (only if a real column was written)."""
+        columns = events.changed(written)
+        if action == events.CREATED or columns:
+            self.log(ctx, mission, row, action, at, columns)
 
     def put(self, ctx: Context, index: int, id: uuid.UUID, data: dict) -> None:
         raise invalid(index, f"PUT of {self.table} isn't supported yet.")
@@ -166,6 +203,7 @@ class TableHandler:
 
 class MissionHandler(TableHandler):
     table = "missions"
+    subject = events.MISSION
     fields = ("name", "updated_at")
 
     def _values(self, data: dict) -> dict:
@@ -187,12 +225,14 @@ class MissionHandler(TableHandler):
                 created_by=ctx.user.public_id,
                 created_at=values["created_at"],
             )
-            apply_fields(mission, self._values(values), at)
+            written = apply_fields(mission, self._values(values), at)
             mission.save(force_insert=True)
             MissionMember.objects.create(mission=mission, user=ctx.user)
+            self.log_write(ctx, mission, mission, events.CREATED, at, written)
             return
-        apply_fields(mission, self._values(values), at)
+        written = apply_fields(mission, self._values(values), at)
         mission.save()
+        self.log_write(ctx, mission, mission, events.UPDATED, at, written)
 
     def patch(self, ctx, index, id, data):
         mission = lock_mission(id)
@@ -210,8 +250,10 @@ class MissionHandler(TableHandler):
             if not set(data) - SERVER_STAMPS <= {"updated_at"}:
                 raise forbidden(index, "Only the mission's owner can change it.")
         values = validated(index, MissionDataSerializer, data, partial=True)
-        apply_fields(mission, self._values(values), edit_time(values, ctx.now_ms))
+        at = edit_time(values, ctx.now_ms)
+        written = apply_fields(mission, self._values(values), at)
         mission.save()
+        self.log_write(ctx, mission, mission, events.UPDATED, at, written)
 
     def delete(self, ctx, index, id, data):
         mission = lock_mission(id)
@@ -223,7 +265,7 @@ class MissionHandler(TableHandler):
             raise forbidden(index, "Only the mission's owner can delete it.")
         if mission.deleted_at is not None:
             return  # already deleted by this owner: a retry
-        end_mission(mission)
+        end_mission(mission, ctx.user, occurred_at=delete_time(data, ctx.now_ms))
 
 
 def _uuid(value) -> uuid.UUID | None:
@@ -262,11 +304,14 @@ class ChildHandler(TableHandler):
     def _values(self, values: dict) -> dict:
         return {name: values[name] for name in self.fields if name in values}
 
-    def _write(self, ctx: Context, row, values: dict) -> None:
-        if apply_fields(row, self._values(values), edit_time(values, ctx.now_ms)):
+    def _write(self, ctx: Context, mission: Mission, row, values: dict) -> None:
+        at = edit_time(values, ctx.now_ms)
+        written = apply_fields(row, self._values(values), at)
+        if written:
             if self.stamps_updated_by:
                 row.updated_by = ctx.user.public_id
             row.save()
+            self.log_write(ctx, mission, row, events.UPDATED, at, written)
 
     def _check_unchanged(self, index: int, row, values: dict) -> None:
         if "mission_id" in values and values["mission_id"] != row.mission_id:
@@ -281,7 +326,7 @@ class ChildHandler(TableHandler):
             require_member(ctx, index, mission)
             values = validated(index, self.data_serializer, data, partial=False)
             self._check_unchanged(index, row, values)
-            self._write(ctx, row, values)
+            self._write(ctx, mission, row, values)
             return
         claimed = _uuid(data.get("mission_id"))
         mission = lock_mission(claimed) if claimed is not None else None
@@ -300,8 +345,10 @@ class ChildHandler(TableHandler):
         row.created_by = ctx.user.public_id
         if self.stamps_updated_by:
             row.updated_by = ctx.user.public_id
-        apply_fields(row, self._values(values), edit_time(values, ctx.now_ms))
+        at = edit_time(values, ctx.now_ms)
+        written = apply_fields(row, self._values(values), at)
         row.save(force_insert=True)
+        self.log_write(ctx, mission, row, events.CREATED, at, written)
 
     def patch(self, ctx, index, id, data):
         row, mission = self._locked(id)
@@ -312,7 +359,7 @@ class ChildHandler(TableHandler):
         require_member(ctx, index, mission)
         values = validated(index, self.data_serializer, data, partial=True)
         self._check_unchanged(index, row, values)
-        self._write(ctx, row, values)
+        self._write(ctx, mission, row, values)
 
     def delete(self, ctx, index, id, data):
         row, mission = self._locked(id)
@@ -321,11 +368,13 @@ class ChildHandler(TableHandler):
         if mission.pk in ctx.kept_missions:
             return  # the owner is deleting the mission; departing members must get it whole
         require_member(ctx, index, mission)
+        self.log(ctx, mission, row, events.DELETED, delete_time(data, ctx.now_ms))
         row.delete()
 
 
 class MapItemHandler(ChildHandler):
     table = "map_items"
+    subject = events.MAP_ITEM
     model = MapItem
     data_serializer = MapItemDataSerializer
     fields = (
@@ -342,9 +391,13 @@ class MapItemHandler(ChildHandler):
         "updated_at",
     )
 
+    def details(self, row):
+        return {"subject_name": row.name, "item_kind": row.kind, "sidc": row.sidc}
+
 
 class OverlayHandler(ChildHandler):
     table = "overlays"
+    subject = events.OVERLAY
     model = Overlay
     data_serializer = OverlayDataSerializer
     fields = ("name", "sort_order", "updated_at")
@@ -355,10 +408,21 @@ class MapItemOverlayHandler(ChildHandler):
     """A link has nothing to edit: once it exists a PUT or PATCH may only repeat it."""
 
     table = "map_item_overlays"
+    subject = events.MAP_ITEM_OVERLAY
     model = MapItemOverlay
     data_serializer = MapItemOverlayDataSerializer
     fields = ()
     stamps_updated_by = False
+    link_columns = ("map_item_id", "overlay_id")
+
+    def details(self, row):
+        """Named like "Bridge → Phase 1", with the item's kind and symbol."""
+        item, overlay = row.map_item, row.overlay
+        return {
+            "subject_name": f"{item.name or ''} → {overlay.name}",
+            "item_kind": item.kind,
+            "sidc": item.sidc,
+        }
 
     def _check_unchanged(self, index, row, values):
         super()._check_unchanged(index, row, values)
@@ -376,13 +440,16 @@ class MapItemOverlayHandler(ChildHandler):
             return
         if MapItemOverlay.objects.filter(map_item=item, overlay=overlay).exists():
             return  # the same pair under another id (two members linked it): already there
-        MapItemOverlay.objects.create(
+        link = MapItemOverlay.objects.create(
             id=id,
             mission=mission,
             map_item=item,
             overlay=overlay,
             created_at=values["created_at"],
         )
+        at = edit_time(values, ctx.now_ms)  # a link's edit time is its created_at
+        linked = {column: str(getattr(link, column)) for column in self.link_columns}
+        self.log(ctx, mission, link, events.CREATED, at, self.link_columns, linked)
 
 
 HANDLERS: dict[str, TableHandler] = {
