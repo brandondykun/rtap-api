@@ -16,6 +16,7 @@ ERROR_CODES = (
     "account_pending_deletion",
     "account_disabled",
     "permission_denied",
+    "sharing_disabled",
     # Codes and accounts (400)
     "invalid_code",
     "code_expired",

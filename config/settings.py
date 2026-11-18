@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     # Local
     "core",
     "accounts",
+    "missions",
 ]
 
 MIDDLEWARE = [

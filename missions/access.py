@@ -1,0 +1,39 @@
+from accounts.models import User
+from core.exceptions import ApiError
+
+from .models import Mission, MissionMember
+
+
+def _not_found() -> ApiError:
+    return ApiError("not_found", "Not found.", 404)
+
+
+def visible_mission_or_404(user: User, mission_id) -> Mission:
+    """The mission if the user is an active member of it and it isn't deleted; otherwise the
+    same 404 as a mission that doesn't exist."""
+    try:
+        return Mission.objects.get(
+            pk=mission_id,
+            deleted_at__isnull=True,
+            members__user=user,
+            members__state=MissionMember.State.ACTIVE,
+        )
+    except (Mission.DoesNotExist, ValueError, TypeError):
+        raise _not_found() from None
+
+
+def active_membership(user: User, mission: Mission) -> MissionMember | None:
+    return MissionMember.objects.filter(
+        mission=mission, user=user, state=MissionMember.State.ACTIVE
+    ).first()
+
+
+def is_owner(user: User, mission: Mission) -> bool:
+    return mission.owner_id is not None and mission.owner_id == user.pk
+
+
+def seats_used(mission: Mission) -> int:
+    """Active members plus pending invites (departing members don't count)."""
+    return (
+        mission.members.filter(state=MissionMember.State.ACTIVE).count() + mission.invites.count()
+    )

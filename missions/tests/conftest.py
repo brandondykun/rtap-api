@@ -1,0 +1,44 @@
+import time
+
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from accounts.models import User
+from accounts.sessions import start_session
+from missions.models import Mission, MissionMember
+
+PASSWORD = "correct horse 42"
+
+
+def make_user(email, confirmed=True):
+    return User.objects.create_user(
+        email, PASSWORD, email_confirmed_at=timezone.now() if confirmed else None
+    )
+
+
+def client_for(user):
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {start_session(user).access}")
+    return client
+
+
+def make_mission(owner, *, members=(), name="Op"):
+    import uuid
+
+    now = int(time.time() * 1000)
+    mission = Mission.objects.create(
+        id=uuid.uuid4(),
+        name=name,
+        owner=owner,
+        created_by=owner.public_id,
+        created_at=now,
+        updated_at=now,
+    )
+    MissionMember.objects.create(mission=mission, user=owner)
+    for member in members:
+        MissionMember.objects.create(mission=mission, user=member)
+    return mission
+
+
+def upload(client, operations):
+    return client.post("/api/v1/sync/upload/", {"operations": operations}, format="json")
