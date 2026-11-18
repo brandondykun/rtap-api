@@ -19,7 +19,10 @@ class EventPagination(CursorPagination):
 
 
 class MissionEventsView(ListAPIView):
-    """The mission's event log, newest first. Active members only."""
+    """The mission's event log, newest first. Active members only.
+
+    `since` filters on edit time, so for "since I last looked" the reliable marker is the id
+    cursor: offline edits can arrive later with older times."""
 
     permission_classes = [IsAuthenticated, IsEmailConfirmed]
     serializer_class = EventSerializer

@@ -13,7 +13,13 @@ Conventions:
   (for `accepted`/`declined` the invitee is also the actor).
 - `member` events: `subject_id` is the member's public ID (stable across re-joins, and still
   meaningful after a force removal deletes the row); `target_public_id` is that member too,
-  including `joined`/`left` where they are also the actor.
+  including `joined`/`left`/`account_deleted` where they are also the actor.
+- An account purge logs `member`/`account_deleted` for each active membership of a mission the
+  user doesn't own (owned missions log `mission`/`deleted`) and `invite`/`cancelled` for every
+  pending invite to or from them, with the purged user as actor.
+- Links removed by cascade when an item or overlay is deleted are logged as
+  `map_item_overlay`/`deleted`; links cascaded away by a mission hard delete are not (the log
+  goes with the mission).
 """
 
 import time
@@ -40,6 +46,7 @@ JOINED = "joined"
 LEFT = "left"
 REMOVED = "removed"
 FORCE_REMOVED = "force_removed"
+ACCOUNT_DELETED = "account_deleted"
 
 SUBJECTS = (MISSION, MAP_ITEM, OVERLAY, MAP_ITEM_OVERLAY, INVITE, MEMBER)
 
@@ -50,7 +57,7 @@ ACTIONS = {
     OVERLAY: (CREATED, UPDATED, DELETED),
     MAP_ITEM_OVERLAY: (CREATED, DELETED),
     INVITE: (SENT, ACCEPTED, DECLINED, CANCELLED),
-    MEMBER: (JOINED, LEFT, REMOVED, FORCE_REMOVED),
+    MEMBER: (JOINED, LEFT, REMOVED, FORCE_REMOVED, ACCOUNT_DELETED),
 }
 
 # Written alongside every change; never reported as a changed field.

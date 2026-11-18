@@ -174,3 +174,44 @@ def test_purge_of_one_of_two_departing_members_keeps_mission():
     assert mission.deleted_at is not None
     assert MapItem.objects.filter(pk=item.pk).exists()
     assert MissionMember.objects.get(mission=mission).user_id == b.pk
+
+
+def test_member_purge_logs_departure_and_invite_cancellations():
+    from missions.models import MissionEvent
+
+    owner, a, b, c = (make_user(f"{n}@x.com") for n in "oabc")
+    joined = make_mission(owner, members=[a], name="Joined")
+    departed = make_mission(owner, members=[a], name="Departed")
+    MissionMember.objects.filter(mission=departed, user=a).update(state="departing")
+    invited = make_mission(b, name="Invited")
+    to_a = MissionInvite.objects.create(mission=invited, invited_user=a, invited_by=b)
+    by_a = MissionInvite.objects.create(mission=joined, invited_user=c, invited_by=a)
+    pid = a.public_id
+    assert purge(a) is True
+
+    rows = list(MissionEvent.objects.order_by("id"))
+    got = {(e.mission_id, e.subject, e.action, e.subject_id) for e in rows}
+    assert got == {
+        (joined.id, "member", "account_deleted", pid),
+        (invited.id, "invite", "cancelled", str(to_a.pk)),
+        (joined.id, "invite", "cancelled", str(by_a.pk)),
+    }
+    assert all(e.actor_public_id == pid for e in rows)
+    member_event = next(e for e in rows if e.subject == "member")
+    assert member_event.target_public_id == pid
+    invite_targets = {e.subject_id: e.target_public_id for e in rows if e.subject == "invite"}
+    assert invite_targets == {str(to_a.pk): pid, str(by_a.pk): c.public_id}
+
+
+def test_owner_purge_logs_only_the_mission_deletion():
+    from missions.models import MissionEvent
+
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    MissionInvite.objects.create(
+        mission=mission, invited_user=make_user("c@x.com"), invited_by=owner
+    )
+    assert purge(owner) is True
+    assert [(e.subject, e.action) for e in MissionEvent.objects.filter(mission=mission)] == [
+        ("mission", "deleted")
+    ]

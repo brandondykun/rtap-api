@@ -344,8 +344,8 @@ action**, not a fixed list (adding points or units, renaming or moving things ar
   | `map_item` | `created`, `updated` (any fields: move = `geometry`, rename = `name`, symbol = `sidc`, ...), `deleted` |
   | `overlay` | `created`, `updated`, `deleted` |
   | `map_item_overlay` | `created` (item added to overlay), `deleted` (removed from overlay) |
-  | `invite` | `sent`, `accepted`, `declined`, `cancelled` |
-  | `member` | `joined`, `left`, `removed`, `force_removed` |
+  | `invite` | `sent`, `accepted`, `declined`, `cancelled` (also each pending invite to or from a user whose account is purged) |
+  | `member` | `joined`, `left`, `removed`, `force_removed`, `account_deleted` (an active member's account purged) |
 
 - Written in the same transaction as the change. Only changes that actually happened are logged: nothing for refused or
   set-aside operations, columns that lost to a newer edit, or a member touching only `updated_at`. An update where no
@@ -353,9 +353,13 @@ action**, not a fixed list (adding points or units, renaming or moving things ar
 - No "before" values: a row's log starts at its creation with every value, so the previous entry for that row is the
   before.
 - Link create/delete are logged as `map_item_overlay` events with the item's name and the overlay's name in
-  `subject_name` (e.g. "Bridge → Phase 1").
+  `subject_name` (e.g. "Bridge → Phase 1"). Links removed by cascade when an item or overlay is deleted are logged as
+  `map_item_overlay` `deleted` too (links the batch already deleted aren't logged twice); links that go with a mission
+  deleted for good are not (its log goes with it).
 - `GET missions/{id}/events/` — active members only; newest first; cursor pagination; filters `since` (ms),
-  `subject_id`, `actor` (public ID). The app's "since I last looked" marker lives on the device.
+  `subject_id`, `actor` (public ID). The app's "since I last looked" marker lives on the device. `since` filters on
+  edit time, so for "since I last looked" the reliable marker is the id cursor (offline edits can arrive later with
+  older times).
 - Kept forever (revisit if size matters). A mission deleted for good takes its log with it. A deleted mission waiting
   on departures keeps its log but nobody can read it.
 - Not synced to devices (decided by the user: endpoint first). Alerts are a later project; nothing here sends them.

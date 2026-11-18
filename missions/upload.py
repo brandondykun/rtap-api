@@ -368,8 +368,18 @@ class ChildHandler(TableHandler):
         if mission.pk in ctx.kept_missions:
             return  # the owner is deleting the mission; departing members must get it whole
         require_member(ctx, index, mission)
-        self.log(ctx, mission, row, events.DELETED, delete_time(data, ctx.now_ms))
+        at = delete_time(data, ctx.now_ms)
+        link_handler = HANDLERS[MapItemOverlayHandler.table]
+        for link in self.cascaded_links(
+            row
+        ):  # gone with the row; links deleted earlier aren't here
+            link_handler.log(ctx, mission, link, events.DELETED, at)
+        self.log(ctx, mission, row, events.DELETED, at)
         row.delete()
+
+    def cascaded_links(self, row):
+        """The overlay links the database deletes along with `row`."""
+        return MapItemOverlay.objects.none()
 
 
 class MapItemHandler(ChildHandler):
@@ -394,6 +404,10 @@ class MapItemHandler(ChildHandler):
     def details(self, row):
         return {"subject_name": row.name, "item_kind": row.kind, "sidc": row.sidc}
 
+    def cascaded_links(self, row):
+        links = MapItemOverlay.objects.filter(map_item=row)
+        return links.select_related("map_item", "overlay").order_by("created_at", "pk")
+
 
 class OverlayHandler(ChildHandler):
     table = "overlays"
@@ -402,6 +416,10 @@ class OverlayHandler(ChildHandler):
     data_serializer = OverlayDataSerializer
     fields = ("name", "sort_order", "updated_at")
     stamps_updated_by = False  # overlays have created_by only (the device's columns)
+
+    def cascaded_links(self, row):
+        links = MapItemOverlay.objects.filter(overlay=row)
+        return links.select_related("map_item", "overlay").order_by("created_at", "pk")
 
 
 class MapItemOverlayHandler(ChildHandler):

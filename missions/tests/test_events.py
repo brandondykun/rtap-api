@@ -457,6 +457,12 @@ def drive_member_joined(owner, member, other, mission):
     return other.public_id
 
 
+def drive_member_account_deleted(owner, member, other, mission):
+    pid = member.public_id
+    assert purge(member) is True
+    return pid
+
+
 def drive_member_left(owner, member, other, mission):
     assert client_for(member).post(f"/api/v1/missions/{mission.id}/leave/").status_code == 204
     return member.public_id
@@ -486,7 +492,7 @@ def test_constants_match_the_spec_table():
         "overlay": ("created", "updated", "deleted"),
         "map_item_overlay": ("created", "deleted"),
         "invite": ("sent", "accepted", "declined", "cancelled"),
-        "member": ("joined", "left", "removed", "force_removed"),
+        "member": ("joined", "left", "removed", "force_removed", "account_deleted"),
     }
 
 
@@ -640,3 +646,46 @@ def test_ids_increase():
     events = new_events()
     assert [e.subject_id for e in events] == [str(first), str(second), str(third)]
     assert [e.id for e in events] == sorted(e.id for e in events)
+
+
+def test_cascaded_link_removal_is_logged():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    item_id = make_item(client, mission)
+    first, second = make_overlay(client, mission), make_overlay(client, mission, "Phase 2")
+    links = [uuid.uuid4(), uuid.uuid4()]
+    for link_id, overlay_id in zip(links, (first, second), strict=True):
+        data = link_data(mission, item_id, overlay_id)
+        ok(upload(client, [op("PUT", "map_item_overlays", link_id, data)]))
+
+    # The batch deletes one link itself, then the item: the other link goes by cascade.
+    mark = last_id()
+    ok(
+        upload(
+            client,
+            [op("DELETE", "map_item_overlays", links[0]), op("DELETE", "map_items", item_id)],
+        )
+    )
+    got = [(e.subject, e.action, e.subject_id, e.subject_name) for e in new_events(mark)]
+    assert got == [
+        ("map_item_overlay", "deleted", str(links[0]), "Bridge → Phase 1"),  # by the batch
+        ("map_item_overlay", "deleted", str(links[1]), "Bridge → Phase 2"),  # by cascade
+        ("map_item", "deleted", str(item_id), "Bridge"),
+    ]
+
+    # Deleting an overlay logs its links too.
+    item_id = make_item(client, mission)
+    link_id = uuid.uuid4()
+    ok(
+        upload(
+            client, [op("PUT", "map_item_overlays", link_id, link_data(mission, item_id, first))]
+        )
+    )
+    mark = last_id()
+    ok(upload(client, [op("DELETE", "overlays", first)]))
+    got = [(e.subject, e.subject_id, e.subject_name) for e in new_events(mark)]
+    assert got == [
+        ("map_item_overlay", str(link_id), "Bridge → Phase 1"),
+        ("overlay", str(first), "Phase 1"),
+    ]
