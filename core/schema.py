@@ -17,6 +17,7 @@ ERROR_CODES = (
     "account_disabled",
     "permission_denied",
     "sharing_disabled",
+    "not_mission_owner",
     # Codes and accounts (400)
     "invalid_code",
     "code_expired",
@@ -24,6 +25,12 @@ ERROR_CODES = (
     "email_taken",
     "already_confirmed",
     "not_pending_deletion",
+    # Missions
+    "user_not_found",
+    "cannot_invite_self",
+    "already_member",
+    "already_invited",
+    "mission_full",
     # Raised by DRF itself for malformed requests
     "not_found",
     "method_not_allowed",
