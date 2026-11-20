@@ -13,6 +13,7 @@ urlpatterns = [
         auth.ResendConfirmEmailView.as_view(),
         name="auth-confirm-email-resend",
     ),
+    path("auth/change-email/", auth.ChangeEmailView.as_view(), name="auth-change-email"),
     path(
         "auth/password/forgot/", password.ForgotPasswordView.as_view(), name="auth-password-forgot"
     ),

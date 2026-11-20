@@ -14,11 +14,13 @@ from accounts.auth import check_credentials, pending_deletion_error
 from accounts.models import Session, User
 from accounts.serializers import (
     AuthResponseSerializer,
+    ChangeEmailSerializer,
     CodeSerializer,
     LoginSerializer,
     RefreshSerializer,
     RegisterSerializer,
     TokenPairSerializer,
+    UserSerializer,
     auth_response,
 )
 from core.exceptions import ApiError
@@ -204,6 +206,43 @@ class ResendConfirmEmailView(ThrottledView):
             raise Throttled(wait=wait)
         emails.send_confirm_email(user, codes.issue_code(user, CONFIRM_EMAIL))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ChangeEmailView(ThrottledView):
+    throttle_scope = "auth_code"
+
+    @extend_schema(
+        tags=["Auth"],
+        summary="Change email before confirming",
+        description=(
+            "Fix a mistyped email, only before it is confirmed. Sends a new confirmation code to"
+            " the new address; the old code stops working. Same wait as Resend confirmation code:"
+            " too soon after the last code gets 429 with how long to wait. An email that belongs"
+            " to another account gets 400. Returns the updated user. Needs the access token."
+        ),
+        request=ChangeEmailSerializer,
+        responses={200: UserSerializer, **error_responses(400, 401, 429)},
+    )
+    def post(self, request):
+        serializer = ChangeEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip().lower()
+        user = request.user
+        if user.email_confirmed:
+            raise ApiError("already_confirmed", "This email is already confirmed.", 400)
+        if User.objects.filter(email=email).exclude(pk=user.pk).exists():
+            raise email_taken()
+        wait = codes.can_send(user, CONFIRM_EMAIL)
+        if wait:
+            raise Throttled(wait=wait)
+        user.email = email
+        try:
+            with transaction.atomic():
+                user.save(update_fields=["email"])
+        except IntegrityError:
+            raise email_taken() from None
+        emails.send_confirm_email(user, codes.issue_code(user, CONFIRM_EMAIL))
+        return Response(UserSerializer(user).data)
 
 
 class JwksView(OpenView):
