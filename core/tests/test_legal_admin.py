@@ -38,9 +38,12 @@ def test_admin_published_is_read_only(admin_client):
     doc = LegalDocument.objects.current("terms")
     resp = admin_client.get(change_url(doc))
     assert resp.status_code == 200
-    assert not resp.context["adminform"].form.fields or all(
-        f.field.disabled for f in resp.context["adminform"].form
-    )
+    adminform = resp.context["adminform"]
+    content = {"kind", "version", "title", "body"}
+    # Every content field is shown read-only, and the form offers none of them to edit.
+    assert content <= set(adminform.readonly_fields)
+    editable = {name for name, field in adminform.form.fields.items() if not field.disabled}
+    assert not content & editable
     assert not resp.context["has_delete_permission"]
     # A forced POST changes nothing and the delete page is refused.
     admin_client.post(change_url(doc), {"title": "x", "body": "x", "kind": "terms"})
