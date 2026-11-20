@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 
 from accounts import codes, emails, keys, sessions
 from accounts.auth import check_credentials, pending_deletion_error
-from accounts.models import Session, User
+from accounts.models import Session, TermsAcceptance, User
 from accounts.serializers import (
     AuthResponseSerializer,
     ChangeEmailSerializer,
@@ -24,6 +24,7 @@ from accounts.serializers import (
     auth_response,
 )
 from core.exceptions import ApiError
+from core.models import LegalDocument
 from core.schema import error_responses
 from core.throttling import SiteScopedRateThrottle
 
@@ -57,10 +58,13 @@ class RegisterView(OpenView):
             " user and a token pair. A 6-digit confirmation code is emailed; the account can sign"
             " in right away, but sharing needs a confirmed email (see Confirm email). An email"
             " that belongs to an account scheduled for deletion gets 403 with the date it will"
-            " be deleted, so the app can offer to restore it."
+            " be deleted, so the app can offer to restore it. `accepted_terms` must be true; the"
+            " server records the current Terms and Privacy Policy versions the person agreed to"
+            " (never a version from the app). 503 `terms_unavailable` means no version of one of"
+            " them is published yet."
         ),
         request=RegisterSerializer,
-        responses={201: AuthResponseSerializer, **error_responses(400, 403, 429)},
+        responses={201: AuthResponseSerializer, **error_responses(400, 403, 429, 503)},
     )
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
@@ -79,6 +83,15 @@ class RegisterView(OpenView):
         except DjangoValidationError as error:
             raise serializers.ValidationError({"password": error.messages}) from None
 
+        terms = LegalDocument.objects.current(LegalDocument.Kind.TERMS)
+        privacy = LegalDocument.objects.current(LegalDocument.Kind.PRIVACY)
+        if terms is None or privacy is None:
+            raise ApiError(
+                "terms_unavailable",
+                "The Terms and Privacy Policy aren't available right now. Try again later.",
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         try:
             with transaction.atomic():
                 user = User.objects.create_user(
@@ -86,6 +99,7 @@ class RegisterView(OpenView):
                     data["password"],
                     preferred_callsign=data.get("preferred_callsign", ""),
                 )
+                TermsAcceptance.objects.create(user=user, terms=terms, privacy=privacy)
         except IntegrityError:
             raise ApiError(
                 "email_taken", "An account with this email already exists.", 400

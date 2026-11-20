@@ -16,7 +16,7 @@ def post(client, name, data=None, **extra):
 
 
 def register(client, **overrides):
-    body = {"email": "bob@x.com", "password": STRONG, **overrides}
+    body = {"email": "bob@x.com", "password": STRONG, "accepted_terms": True, **overrides}
     return post(client, "auth-register", body)
 
 
@@ -76,7 +76,7 @@ def test_register_ignores_stale_authorization_header(api_client, db):
     resp = post(
         api_client,
         "auth-register",
-        {"email": "bob@x.com", "password": STRONG},
+        {"email": "bob@x.com", "password": STRONG, "accepted_terms": True},
         HTTP_AUTHORIZATION="Bearer stale",
     )
     assert resp.status_code == 201

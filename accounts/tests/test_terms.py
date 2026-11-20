@@ -1,0 +1,101 @@
+from datetime import date
+
+import pytest
+from django.db.models import ProtectedError
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import TermsAcceptance, User
+from conftest import PASSWORD
+from core.models import LegalDocument
+
+STRONG = "tr0ub4dor & horse battery"
+TERMS = LegalDocument.Kind.TERMS
+PRIVACY = LegalDocument.Kind.PRIVACY
+
+
+def register(client, **overrides):
+    body = {"email": "bob@x.com", "password": STRONG, "accepted_terms": True, **overrides}
+    return client.post(reverse("auth-register"), body, format="json")
+
+
+def test_register_requires_accepted_terms(api_client, db):
+    body = {"email": "bob@x.com", "password": STRONG}
+    resp = api_client.post(reverse("auth-register"), body, format="json")
+    assert resp.status_code == 400
+    assert "accepted_terms" in resp.json()["fields"]
+    resp = register(api_client, accepted_terms=False)
+    assert resp.status_code == 400
+    assert resp.json()["fields"]["accepted_terms"] == [
+        "You need to agree to the Terms and Privacy Policy."
+    ]
+    assert not User.objects.filter(email="bob@x.com").exists()
+    assert not TermsAcceptance.objects.exists()
+
+
+def test_register_records_current_versions(api_client, db):
+    newer = LegalDocument.objects.create(
+        kind=TERMS, version=date(2027, 1, 5), title="Terms of use", body="New"
+    )
+    newer.publish()
+    before = timezone.now()
+    resp = register(api_client)
+    after = timezone.now()
+    assert resp.status_code == 201
+    acceptance = TermsAcceptance.objects.get(user__email="bob@x.com")
+    assert acceptance.terms == newer
+    assert acceptance.privacy == LegalDocument.objects.current(PRIVACY)
+    assert before <= acceptance.accepted_at <= after
+    assert "terms" not in resp.json()["user"]
+
+
+def test_versions_in_request_are_ignored(api_client, db):
+    resp = register(api_client, terms_version="1999-01-01", privacy_version="1999-01-01")
+    assert resp.status_code == 201
+    acceptance = TermsAcceptance.objects.get()
+    assert acceptance.terms == LegalDocument.objects.current(TERMS)
+    assert acceptance.privacy == LegalDocument.objects.current(PRIVACY)
+
+
+@pytest.mark.parametrize("kind", [TERMS, PRIVACY])
+def test_register_without_published_terms_is_503(api_client, db, kind):
+    # Nothing references the seeded rows yet, so they can be removed.
+    LegalDocument.objects.filter(kind=kind).delete()
+    resp = register(api_client)
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "terms_unavailable"
+    assert not User.objects.filter(email="bob@x.com").exists()
+
+
+def test_acceptance_deleted_with_user(api_client, db):
+    register(api_client)
+    User.objects.get(email="bob@x.com").delete()
+    assert not TermsAcceptance.objects.exists()
+    assert LegalDocument.objects.current(TERMS) is not None
+
+
+def test_accepted_version_cannot_be_deleted(api_client, db):
+    register(api_client)
+    acceptance = TermsAcceptance.objects.get()
+    with pytest.raises(ProtectedError):
+        # Bypasses the published-row guard on delete(), which would refuse first.
+        LegalDocument.objects.filter(pk=acceptance.terms_id).delete()
+
+
+def test_admin_user_page_shows_acceptances(api_client, db, settings):
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+    register(api_client)
+    admin = Client()
+    admin.force_login(User.objects.create_superuser("admin@example.com", PASSWORD))
+    resp = admin.get(
+        reverse("admin:accounts_user_change", args=[User.objects.get(email="bob@x.com").pk])
+    )
+    assert resp.status_code == 200
+    inlines = {i.opts.model: i for i in resp.context["inline_admin_formsets"]}
+    inline = inlines[TermsAcceptance]
+    assert len(inline.formset.forms) == 1
+    assert not inline.has_add_permission and not inline.has_change_permission

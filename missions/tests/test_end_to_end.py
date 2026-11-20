@@ -22,7 +22,9 @@ GEOMETRY = '{"type": "Point", "coordinates": [1.5, -2.0]}'
 def register_and_confirm(email):
     client = APIClient()
     res = client.post(
-        "/api/v1/auth/register/", {"email": email, "password": PASSWORD}, format="json"
+        "/api/v1/auth/register/",
+        {"email": email, "password": PASSWORD, "accepted_terms": True},
+        format="json",
     )
     assert res.status_code == 201, res.content
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.json()['tokens']['access']}")

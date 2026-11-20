@@ -1,8 +1,10 @@
 import re
+import uuid
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 SITE_SETTINGS_CACHE_KEY = "site_settings"
 
@@ -87,3 +89,88 @@ class SiteSettings(models.Model):
             errors["deleted_ids_retention_days"] = f"At least {MIN_DELETED_IDS_RETENTION_DAYS}."
         if errors:
             raise ValidationError(errors)
+
+
+class LegalDocumentManager(models.Manager):
+    def current(self, kind: str) -> "LegalDocument | None":
+        """The published row of this kind with the greatest version, or None."""
+        return self.filter(kind=kind, published_at__isnull=False).order_by("-version").first()
+
+
+class LegalDocument(models.Model):
+    """One version of the Terms or the Privacy Policy. A draft is editable; once published it
+    never changes and can't be deleted, so what a person agreed to can always be shown."""
+
+    class Kind(models.TextChoices):
+        TERMS = "terms", "Terms"
+        PRIVACY = "privacy", "Privacy Policy"
+
+    # What a published row may not change.
+    FROZEN_FIELDS = ("kind", "version", "title", "body", "published_at")
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    version = models.DateField(help_text="The date shown as 'Updated <date>'.")
+    title = models.CharField(max_length=120)
+    body = models.TextField(help_text="Markdown.")
+    published_at = models.DateTimeField(
+        null=True, blank=True, help_text="Empty while a draft. Set by Publish."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = LegalDocumentManager()
+
+    class Meta:
+        ordering = ["kind", "-version"]
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "version"], name="legal_unique_kind_version")
+        ]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.version}"
+
+    def save(self, *args, **kwargs):
+        stored = self._stored()
+        if stored is not None and stored.is_published:
+            changed = [f for f in self.FROZEN_FIELDS if getattr(self, f) != getattr(stored, f)]
+            if changed:
+                raise ValidationError(
+                    f"A published version can't be changed ({', '.join(changed)}). "
+                    "Publish a new version instead.",
+                    code="published_immutable",
+                )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        stored = self._stored()
+        if self.is_published or (stored is not None and stored.is_published):
+            raise ValidationError(
+                "A published version can't be deleted.", code="published_immutable"
+            )
+        return super().delete(*args, **kwargs)
+
+    @property
+    def is_published(self) -> bool:
+        return self.published_at is not None
+
+    def _stored(self) -> "LegalDocument | None":
+        if self._state.adding:
+            return None
+        return LegalDocument.objects.filter(pk=self.pk).first()
+
+    def publish(self) -> None:
+        """Make this draft the current version. Its version must be later than the current one."""
+        if self.is_published:
+            raise ValidationError("This version is already published.", code="already_published")
+        current = LegalDocument.objects.current(self.kind)
+        if current is not None and self.version <= current.version:
+            raise ValidationError(
+                f"The version must be later than the current one ({current.version}).",
+                code="version_not_later",
+            )
+        self.published_at = timezone.now()
+        try:
+            self.save()
+        except Exception:
+            self.published_at = None
+            raise

@@ -1,16 +1,19 @@
 """Shared admin pieces: the base ModelAdmin every model uses, action logging and the
 read-only change history."""
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
+from django.contrib.admin.options import ActionLocation
+from django.core.exceptions import ValidationError
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import RangeDateTimeFilter
-from unfold.decorators import display
+from unfold.decorators import action, display
+from unfold.enums import ActionVariant
 
-from .models import SiteSettings
+from .models import LegalDocument, SiteSettings
 
 AUTO_READONLY_FIELDS = ("id", "created_at", "updated_at")
 
@@ -108,3 +111,71 @@ class SiteSettingsAdmin(BaseAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(LegalDocument)
+class LegalDocumentAdmin(BaseAdmin):
+    """Drafts are editable and deletable. Publishing makes a version read-only for good: to
+    change the text, add a new version with a later date."""
+
+    list_display = ("kind", "version", "title", "status_badge", "published_at")
+    list_filter = ("kind",)
+    search_fields = ("title", "body")
+    fields = ("kind", "version", "title", "body", "published_at", "created_at")
+    readonly_fields = ("published_at",)
+    actions_detail = ("publish",)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.is_published:
+            fields.extend(f for f in self.fields if f not in fields)
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.is_published:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def get_actions(self, request, action_location=ActionLocation.CHANGE_LIST):
+        # Bulk delete would take published versions with it; drafts are deleted one at a time.
+        actions = super().get_actions(request, action_location=action_location)
+        actions.pop("delete_selected", None)
+        return actions
+
+    def has_publish_permission(self, request, object_id=None):
+        if not self.has_change_permission(request):
+            return False
+        if object_id is None:
+            return True
+        document = LegalDocument.objects.filter(pk=object_id).first()
+        return document is not None and not document.is_published
+
+    @display(description="Status", label={"Published": "success", "Draft": "warning"})
+    def status_badge(self, obj):
+        return "Published" if obj.is_published else "Draft"
+
+    @action(
+        description="Publish",
+        icon="publish",
+        variant=ActionVariant.PRIMARY,
+        permissions=["publish"],
+        url_path="publish",
+        dialog={
+            "title": "Publish",
+            "description": "Make this the current version. It can never be edited or deleted"
+            " afterwards. Its date must be later than the current version's.",
+            "form_submit_text": "Publish",
+        },
+    )
+    def publish(self, request, form, object_id):
+        document = LegalDocument.objects.get(pk=object_id)
+        try:
+            document.publish()
+        except ValidationError as error:
+            self.message_user(request, " ".join(error.messages), messages.ERROR)
+        else:
+            log_admin_action(request, document, "Published")
+            self.message_user(request, f"Published: {document}", messages.SUCCESS)
+        return redirect_after_action(
+            request, reverse("admin:core_legaldocument_change", args=[document.pk])
+        )

@@ -384,6 +384,8 @@ def change_form_data(user, **overrides):
         "sessions-INITIAL_FORMS": "0",
         "email_codes-TOTAL_FORMS": "0",
         "email_codes-INITIAL_FORMS": "0",
+        "terms_acceptances-TOTAL_FORMS": "0",
+        "terms_acceptances-INITIAL_FORMS": "0",
     }
     data.update(overrides)
     return {k: v for k, v in data.items() if v != ""}

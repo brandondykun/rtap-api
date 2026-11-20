@@ -52,12 +52,21 @@ class RegisterSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
     preferred_callsign = serializers.CharField(required=False, allow_blank=True, max_length=40)
     device_label = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    accepted_terms = serializers.BooleanField(
+        help_text="Must be true: the person agrees to the Terms and Privacy Policy. The server"
+        " records the current versions of both; the app never sends a version."
+    )
 
     def validate_preferred_callsign(self, value: str) -> str:
         try:
             return normalize_callsign(value)
         except DjangoValidationError as error:
             raise serializers.ValidationError(error.messages) from None
+
+    def validate_accepted_terms(self, value: bool) -> bool:
+        if value is not True:
+            raise serializers.ValidationError("You need to agree to the Terms and Privacy Policy.")
+        return value
 
 
 class LoginSerializer(serializers.Serializer):

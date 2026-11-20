@@ -323,6 +323,12 @@ SPECTACULAR_SETTINGS = {
     "TAGS": [
         {"name": "Health", "description": "Is the server up and can it reach the database."},
         {
+            "name": "Legal",
+            "description": (
+                "The Terms and Privacy Policy text, by version. Public; no sign-in needed."
+            ),
+        },
+        {
             "name": "Auth",
             "description": (
                 "Sign up, sign in, keep a session alive, confirm the email address, reset a"

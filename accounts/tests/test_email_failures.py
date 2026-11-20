@@ -35,7 +35,9 @@ def assert_logged_failure(caplog):
 
 def test_register_still_creates_account(api_client, db, caplog):
     resp = api_client.post(
-        reverse("auth-register"), {"email": "new@example.com", "password": PASSWORD}, format="json"
+        reverse("auth-register"),
+        {"email": "new@example.com", "password": PASSWORD, "accepted_terms": True},
+        format="json",
     )
     assert resp.status_code == 201
     assert resp.json()["tokens"]["access"]
