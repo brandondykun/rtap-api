@@ -25,6 +25,8 @@ ERROR_CODES = (
     "email_taken",
     "already_confirmed",
     "not_pending_deletion",
+    # Registration
+    "terms_unavailable",
     # Missions
     "user_not_found",
     "cannot_invite_self",

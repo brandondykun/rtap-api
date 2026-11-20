@@ -30,7 +30,7 @@ from core.admin import BaseAdmin, log_admin_action, redirect_after_action
 
 from . import codes, emails, lifecycle, sessions
 from .admin_forms import UserChangeForm, UserCreationForm
-from .models import EmailCode, RetiredPublicId, Session, User
+from .models import EmailCode, RetiredPublicId, Session, TermsAcceptance, User
 
 admin.site.unregister(Group)
 
@@ -132,6 +132,23 @@ class EmailCodeInline(TabularInline):
         return False
 
 
+class TermsAcceptanceInline(TabularInline):
+    model = TermsAcceptance
+    tab = True
+    verbose_name_plural = "Terms and Privacy Policy agreed to"
+    fields = ("accepted_at", "terms", "privacy")
+    readonly_fields = fields
+    extra = 0
+    per_page = 20
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
 # Users
 
 
@@ -166,7 +183,7 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
     )
     ordering = ("-date_joined",)
     filter_horizontal = ("groups", "user_permissions")
-    inlines = (SessionInline, EmailCodeInline)
+    inlines = (SessionInline, EmailCodeInline, TermsAcceptanceInline)
 
     readonly_fields = (
         "public_id",

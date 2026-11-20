@@ -130,3 +130,32 @@ class Session(models.Model):
             return False
         idle = timezone.now() - self.last_refreshed_at
         return idle <= timedelta(days=settings.AUTH_REFRESH_INACTIVITY_DAYS)
+
+
+class TermsAcceptance(models.Model):
+    """The Terms and Privacy Policy versions a user agreed to, and when. A re-agreement adds a
+    row. The versions can't be deleted while a row points at them."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="terms_acceptances")
+    terms = models.ForeignKey(
+        "core.LegalDocument",
+        on_delete=models.PROTECT,
+        related_name="+",
+        limit_choices_to={"kind": "terms"},
+    )
+    privacy = models.ForeignKey(
+        "core.LegalDocument",
+        on_delete=models.PROTECT,
+        related_name="+",
+        limit_choices_to={"kind": "privacy"},
+    )
+    accepted_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-accepted_at"]
+
+    def __str__(self):
+        return (
+            f"{self.user_id} agreed to terms {self.terms.version}, privacy {self.privacy.version}"
+        )

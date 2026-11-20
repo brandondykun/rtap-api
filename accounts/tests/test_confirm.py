@@ -15,7 +15,11 @@ def sent_code():
 
 
 def register_and_resend(api_client):
-    body = {"email": "bob@x.com", "password": "tr0ub4dor & horse battery"}
+    body = {
+        "email": "bob@x.com",
+        "password": "tr0ub4dor & horse battery",
+        "accepted_terms": True,
+    }
     return api_client.post(reverse("auth-register"), body, format="json").json()
 
 
