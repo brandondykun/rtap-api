@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 from django.core import mail
+from django.test import override_settings
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -33,6 +34,10 @@ def register_and_confirm(email):
     assert res.status_code == 200, res.content
     # The confirmed claim is in the new access token.
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.json()['tokens']['access']}")
+    # Sharing and upload need a subscription: take the development test grant.
+    with override_settings(SUBSCRIPTION_TEST_GRANTS=True):
+        res = client.post("/api/v1/subscriptions/test/")
+    assert res.status_code == 201, res.content
     return client, User.objects.get(email=email)
 
 

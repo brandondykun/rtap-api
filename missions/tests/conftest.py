@@ -6,14 +6,18 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.sessions import start_session
 from missions.models import Mission, MissionMember
+from subscriptions.tests.helpers import subscribe
 
 PASSWORD = "correct horse 42"
 
 
-def make_user(email, confirmed=True):
-    return User.objects.create_user(
+def make_user(email, confirmed=True, subscribed=True):
+    user = User.objects.create_user(
         email, PASSWORD, email_confirmed_at=timezone.now() if confirmed else None
     )
+    if subscribed:
+        subscribe(user)
+    return user
 
 
 def client_for(user):

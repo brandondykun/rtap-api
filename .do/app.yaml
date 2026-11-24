@@ -47,12 +47,17 @@ services:
         value: rtap
       - key: JWT_ISSUER
         value: rtap-api
+      - key: JWT_SYNC_AUDIENCE
+        value: rtap-sync
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
       - key: SUBSCRIPTION_TEST_GRANTS
         value: "false"
+      # The PowerSync service URL; empty means sync isn't offered (503 sync_unavailable).
+      - key: POWERSYNC_URL
+        value: ""
       # Lifetimes use the defaults: AUTH_ACCESS_TOKEN_MINUTES=15, AUTH_REFRESH_INACTIVITY_DAYS=180,
-      # AUTH_REFRESH_GRACE_SECONDS=30.
+      # AUTH_REFRESH_GRACE_SECONDS=30, SYNC_TOKEN_MINUTES=5.
       # Read when a user requests deletion (here, not in the purge job, which only deletes
       # accounts already past their stored due date).
       - key: ACCOUNT_DELETION_DAYS

@@ -18,6 +18,7 @@ ERROR_CODES = (
     "permission_denied",
     "sharing_disabled",
     "not_mission_owner",
+    "subscription_required",
     # Codes and accounts (400)
     "invalid_code",
     "code_expired",
@@ -40,6 +41,8 @@ ERROR_CODES = (
     "forbidden_operation",
     "operation_too_large",
     "mission_departing",
+    # Sync pass (503)
+    "sync_unavailable",
     # Raised by DRF itself for malformed requests
     "not_found",
     "method_not_allowed",

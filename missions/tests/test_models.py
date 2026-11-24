@@ -1,4 +1,5 @@
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.db import IntegrityError, transaction
@@ -127,11 +128,12 @@ def test_seats_used():
 
 
 def test_can_share_switch():
-    assert CanShare().has_permission(None, None) is True
+    request = SimpleNamespace(user=make_user("o@x.com"))
+    assert CanShare().has_permission(request, None) is True
     SiteSettings.objects.create(pk=1, sharing_enabled=False)
     from django.core.cache import cache
 
     cache.clear()
     with pytest.raises(ApiError) as exc:
-        CanShare().has_permission(None, None)
+        CanShare().has_permission(request, None)
     assert exc.value.get_codes() == "sharing_disabled" and exc.value.status_code == 403
