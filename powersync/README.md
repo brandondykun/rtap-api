@@ -34,7 +34,7 @@ curl -sN --max-time 5 -X POST localhost:8090/sync/stream \
 
 The reply is newline-delimited JSON: a `checkpoint` with a `my_missions` bucket per mission, `data` lines whose
 `object_type` is `synced_missions` / `synced_map_items` / `synced_overlays` / `synced_map_item_overlays`, then
-`checkpoint_complete`. Locally `POST /api/v1/subscriptions/test/` grants a 10-minute subscription to test with.
+`checkpoint_complete`. Locally `POST /api/v1/subscriptions/test/` turns a test subscription on (`DELETE` turns it off).
 
 ## Phone
 

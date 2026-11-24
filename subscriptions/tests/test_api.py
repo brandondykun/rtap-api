@@ -37,12 +37,12 @@ def test_test_grant_off_404(auth_client, user):
 
 
 @grants_on
-def test_test_grant_creates_10_minutes(auth_client, user):
+def test_test_grant_stays_on_until_turned_off(auth_client, user):
     resp = auth_client.post(reverse("subscription-test"))
     assert resp.status_code == 201
     assert resp.json()["source"] == "dev"
     sub = Subscription.objects.get(user=user)
-    assert sub.expires_at - sub.starts_at == timedelta(minutes=10)
+    assert sub.expires_at - sub.starts_at >= timedelta(days=3650)
 
 
 @grants_on
@@ -52,6 +52,33 @@ def test_test_grant_keeps_active(auth_client, user):
     assert second.status_code == 200
     assert second.json()["expires_at"] == first.json()["expires_at"]
     assert Subscription.objects.filter(user=user).count() == 1
+
+
+@grants_on
+def test_turning_the_test_grant_off_ends_it_now(auth_client, user):
+    auth_client.post(reverse("subscription-test"))
+    assert auth_client.delete(reverse("subscription-test")).status_code == 204
+    assert auth_client.get(reverse("me")).json()["subscription"] is None
+    # On again: a new one.
+    assert auth_client.post(reverse("subscription-test")).status_code == 201
+
+
+@grants_on
+def test_turning_the_test_grant_off_leaves_an_admin_subscription(auth_client, user):
+    admin = subscribe(user)
+    assert auth_client.delete(reverse("subscription-test")).status_code == 204
+    admin.refresh_from_db()
+    assert auth_client.get(reverse("me")).json()["subscription"]["source"] == "admin"
+
+
+@grants_on
+def test_turning_it_off_with_none_on_is_fine(auth_client):
+    assert auth_client.delete(reverse("subscription-test")).status_code == 204
+
+
+@override_settings(SUBSCRIPTION_TEST_GRANTS=False)
+def test_turning_it_off_when_grants_are_off_404(auth_client):
+    assert auth_client.delete(reverse("subscription-test")).status_code == 404
 
 
 @grants_on

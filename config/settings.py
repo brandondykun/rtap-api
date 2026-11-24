@@ -192,9 +192,8 @@ ACCOUNT_DELETION_DAYS = int(os.environ.get("ACCOUNT_DELETION_DAYS", "30"))
 POWERSYNC_URL = os.environ.get("POWERSYNC_URL", "")
 SYNC_TOKEN_MINUTES = int(os.environ.get("SYNC_TOKEN_MINUTES", "5"))
 
-# Development only: lets a confirmed user grant themselves a short test subscription.
+# Development only: lets a confirmed user turn a test subscription on and off.
 SUBSCRIPTION_TEST_GRANTS = env_bool("SUBSCRIPTION_TEST_GRANTS", False)
-SUBSCRIPTION_TEST_MINUTES = int(os.environ.get("SUBSCRIPTION_TEST_MINUTES", "10"))
 
 # App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
 # internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.

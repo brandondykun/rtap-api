@@ -16,6 +16,9 @@ from .access import active_subscription
 from .models import Subscription
 from .serializers import SubscriptionSerializer
 
+# A test grant stays on until it is turned off: in practice, for good.
+TEST_GRANT_LENGTH = timedelta(days=3650)
+
 
 class TestSubscriptionView(APIView):
     permission_classes = [IsAuthenticated, IsEmailConfirmed]
@@ -28,12 +31,12 @@ class TestSubscriptionView(APIView):
 
     @extend_schema(
         tags=["Account"],
-        summary="Grant a test subscription (development only)",
+        summary="Turn the test subscription on (development only)",
         description=(
-            "Development only: grants the signed-in user a short test subscription"
-            " (SUBSCRIPTION_TEST_MINUTES, source `dev`) so sync can be tried without payment."
-            " Returns 201 with the new subscription, or 200 with the current one when one is"
-            " already active. 404 when test grants are switched off."
+            "Development only: grants the signed-in user a test subscription (source `dev`) that"
+            " stays on until it is turned off, so sync can be tried without payment. Returns 201"
+            " with the new subscription, or 200 with the current one when one is already active."
+            " 404 when test grants are switched off."
         ),
         request=None,
         responses={
@@ -51,7 +54,25 @@ class TestSubscriptionView(APIView):
             user=request.user,
             source=Subscription.Source.DEV,
             starts_at=now,
-            expires_at=now + timedelta(minutes=settings.SUBSCRIPTION_TEST_MINUTES),
+            expires_at=now + TEST_GRANT_LENGTH,
             note="Test grant",
         )
         return Response(SubscriptionSerializer(created).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        tags=["Account"],
+        summary="Turn the test subscription off (development only)",
+        description=(
+            "Development only: ends the signed-in user's test subscriptions now. Other"
+            " subscriptions stay. 204 whether or not one was on. 404 when test grants are"
+            " switched off."
+        ),
+        request=None,
+        responses={204: None, **error_responses(401, 403, 404)},
+    )
+    def delete(self, request):
+        now = timezone.now()
+        Subscription.objects.filter(
+            user=request.user, source=Subscription.Source.DEV, expires_at__gt=now
+        ).update(expires_at=now)
+        return Response(status=status.HTTP_204_NO_CONTENT)
