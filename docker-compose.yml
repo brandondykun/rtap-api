@@ -31,7 +31,7 @@ services:
       # No JWT_PRIVATE_KEY locally: a dev key is generated in /app/.jwt-dev-key.pem (git-ignored).
       JWT_ALLOW_DEV_KEY: "true"
       SUBSCRIPTION_TEST_GRANTS: "true"
-      POWERSYNC_URL: ${POWERSYNC_URL:-http://localhost:8081}
+      POWERSYNC_URL: ${POWERSYNC_URL:-http://localhost:8090}
       EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
       DJANGO_ADMIN_PATH: admin/
     ports:
@@ -64,7 +64,7 @@ services:
     volumes:
       - ./powersync:/config
     ports:
-      - "8081:8080"
+      - "8090:8080"
     depends_on:
       web:
         condition: service_started

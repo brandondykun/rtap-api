@@ -5,7 +5,7 @@ The sync service the app streams mission data from. Config: `service.yaml` (conn
 
 ## Run
 
-`docker compose up --build` starts it with the rest of the stack on http://localhost:8081 (container port 8080).
+`docker compose up --build` starts it with the rest of the stack on http://localhost:8090 (container port 8080).
 Before it starts, `powersync-setup` creates the `powersync_storage` database (PowerSync's own state) next to `rtap`
 in the same Postgres. Replication reads the publication `powersync`, which migration
 `missions/0005_powersync_publication` creates; `db` runs with `wal_level=logical` for it.
@@ -27,7 +27,7 @@ accepted as-is; no extra setting or static keys needed) and accepts only audienc
 ACCESS=...
 SYNC=$(curl -s -X POST -H "Authorization: Bearer $ACCESS" localhost:8080/api/v1/sync/token/ \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-curl -sN --max-time 5 -X POST localhost:8081/sync/stream \
+curl -sN --max-time 5 -X POST localhost:8090/sync/stream \
   -H "Authorization: Token $SYNC" -H 'Content-Type: application/json' \
   -d '{"raw_data":true,"include_checksum":true,"buckets":[],"streams":{"include_defaults":true,"subscriptions":[]}}'
 ```
@@ -38,9 +38,9 @@ The reply is newline-delimited JSON: a `checkpoint` with a `my_missions` bucket 
 
 ## Phone
 
-The sync pass hands the app `POWERSYNC_URL` as its endpoint, which defaults to `http://localhost:8081`: fine for a
+The sync pass hands the app `POWERSYNC_URL` as its endpoint, which defaults to `http://localhost:8090`: fine for a
 simulator, not for a phone. For a phone, start the stack with your Mac's LAN address:
 
 ```bash
-POWERSYNC_URL=http://<mac-lan-ip>:8081 docker compose up --build
+POWERSYNC_URL=http://<mac-lan-ip>:8090 docker compose up --build
 ```
