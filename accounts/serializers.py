@@ -1,6 +1,9 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
-from drf_spectacular.utils import extend_schema_serializer
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import serializers
+
+from subscriptions.access import active_subscription
+from subscriptions.serializers import SubscriptionSerializer
 
 from .identity import normalize_callsign
 from .models import User
@@ -8,6 +11,7 @@ from .models import User
 
 class UserSerializer(serializers.ModelSerializer):
     email_confirmed = serializers.BooleanField(read_only=True)
+    subscription = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -18,8 +22,14 @@ class UserSerializer(serializers.ModelSerializer):
             "public_id",
             "preferred_callsign",
             "date_joined",
+            "subscription",
         ]
         read_only_fields = ["id", "email", "public_id", "date_joined"]
+
+    @extend_schema_field(SubscriptionSerializer(allow_null=True))
+    def get_subscription(self, obj):
+        subscription = active_subscription(obj)
+        return SubscriptionSerializer(subscription).data if subscription else None
 
     def validate_preferred_callsign(self, value: str) -> str:
         try:

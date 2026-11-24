@@ -49,6 +49,8 @@ services:
         value: rtap-api
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
+      - key: SUBSCRIPTION_TEST_GRANTS
+        value: "false"
       # Lifetimes use the defaults: AUTH_ACCESS_TOKEN_MINUTES=15, AUTH_REFRESH_INACTIVITY_DAYS=180,
       # AUTH_REFRESH_GRACE_SECONDS=30.
       # Read when a user requests deletion (here, not in the purge job, which only deletes
