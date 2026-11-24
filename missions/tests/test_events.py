@@ -539,7 +539,7 @@ def test_overlay_and_mission_events():
         ["name"],
         {"name": "Bravo"},
     )
-    assert renamed.subject_name == "Bravo"
+    assert renamed.subject_name == "Alpha"  # the name before the rename
 
     from missions.models import Mission
 
@@ -557,7 +557,7 @@ def test_overlay_and_mission_events():
     assert (o_renamed.action, o_renamed.values, o_renamed.subject_name) == (
         "updated",
         {"name": "Phase 2"},
-        "Phase 2",
+        "Phase 1",  # the name before the rename
     )
 
     mark = last_id()
@@ -913,3 +913,32 @@ def test_an_edit_is_still_dated_at_its_edit_time():
     ok(upload(client, [op("PATCH", "overlays", overlay_id, patch)]))
     [updated] = new_events(after)
     assert (updated.action, updated.occurred_at) == ("updated", edited)
+
+
+def test_an_update_names_the_row_as_it_was_before_the_change():
+    """A rename's event keeps both names: `subject_name` from before, `values` the new one."""
+    owner = make_user("o@x.com")
+    mission = make_mission(owner, name="Op 1")
+    client = client_for(owner)
+    item_id = make_item(client, mission)  # "Bridge"
+    overlay_id = make_overlay(client, mission)  # "Phase 1"
+    after = last_id()
+    t = now_ms()
+    ok(
+        upload(
+            client,
+            [
+                op("PATCH", "missions", mission.id, {"name": "Op Iron", "updated_at": t}),
+                op("PATCH", "map_items", item_id, {"name": "Ford", "updated_at": t}),
+                op("PATCH", "overlays", overlay_id, {"name": "Phase 2", "updated_at": t}),
+                op("PATCH", "map_items", item_id, {"notes": "deep", "updated_at": t + 1}),
+            ],
+        )
+    )
+    got = [(e.subject, e.subject_name, e.values) for e in new_events(after)]
+    assert got == [
+        ("mission", "Op 1", {"name": "Op Iron"}),
+        ("map_item", "Bridge", {"name": "Ford"}),
+        ("overlay", "Phase 1", {"name": "Phase 2"}),
+        ("map_item", "Ford", {"notes": "deep"}),
+    ]

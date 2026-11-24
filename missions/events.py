@@ -7,6 +7,8 @@ before the row goes.
 
 Conventions:
 - `actor_public_id`: the acting user's public ID; `actor_callsign` is their callsign at the time.
+- `subject_name`: the row's name at the time; for an `updated` event, before the change (a
+  rename's new name is in `values`).
 - `occurred_at`: an upload operation's edit time (ms), except a `created` event, dated when the
   row was made (its `created_at`); the server's clock for membership and invite actions.
 - `invite` events: `subject_id` is the invite's id; `target_public_id` is always the invitee
