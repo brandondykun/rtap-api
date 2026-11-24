@@ -135,6 +135,22 @@ https://docs.digitalocean.com/products/app-platform/reference/app-spec/) runs
 docker compose exec web python manage.py purge_deleted_accounts
 ```
 
+### Resetting dev data (local only)
+
+`reset_dev_data` deletes every mission and everything in it, including deleted-mission records,
+so the app's dev fixtures (which reuse their ids) can be uploaded again. Accounts, subscriptions,
+legal documents and site settings stay; `--accounts` also deletes every account that isn't staff.
+It refuses unless `DJANGO_DEBUG` is on and asks first (`--yes` skips the question). Phones that
+sync receive the deletions and empty too.
+
+```sh
+docker compose exec web python manage.py reset_dev_data
+```
+
+To start over with the fixtures on a phone: reset the server, then on the phone Dev → Fresh
+install, Dev → Reset to fixtures (signed out), sign in and add the device's missions. With the
+test subscription on, they upload; other phones signed in to the account download them.
+
 ## Database backups and point-in-time restore
 
 The managed Postgres cluster holds every mission, so know how to get it back before you need to. DigitalOcean takes a
