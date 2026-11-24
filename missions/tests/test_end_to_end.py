@@ -24,7 +24,12 @@ def register_and_confirm(email):
     client = APIClient()
     res = client.post(
         "/api/v1/auth/register/",
-        {"email": email, "password": PASSWORD, "accepted_terms": True},
+        {
+            "email": email,
+            "password": PASSWORD,
+            "accepted_terms": True,
+            "preferred_callsign": "ALPHA 1",
+        },
         format="json",
     )
     assert res.status_code == 201, res.content

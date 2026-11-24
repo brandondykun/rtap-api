@@ -16,7 +16,13 @@ def post(client, name, data=None, **extra):
 
 
 def register(client, **overrides):
-    body = {"email": "bob@x.com", "password": STRONG, "accepted_terms": True, **overrides}
+    body = {
+        "email": "bob@x.com",
+        "password": STRONG,
+        "accepted_terms": True,
+        "preferred_callsign": "ALPHA 1",
+        **overrides,
+    }
     return post(client, "auth-register", body)
 
 
@@ -72,11 +78,30 @@ def test_register_bad_callsign(api_client, db):
     assert "preferred_callsign" in resp.json()["fields"]
 
 
+def test_register_requires_a_callsign(api_client, db):
+    for body in ({}, {"preferred_callsign": ""}, {"preferred_callsign": "   "}):
+        resp = post(
+            api_client,
+            "auth-register",
+            {"email": "bob@x.com", "password": STRONG, "accepted_terms": True, **body},
+        )
+        assert resp.status_code == 400, body
+        assert resp.json()["fields"]["preferred_callsign"] == [
+            "Choose a callsign: it's what your team sees."
+        ]
+    assert not User.objects.exists()
+
+
 def test_register_ignores_stale_authorization_header(api_client, db):
     resp = post(
         api_client,
         "auth-register",
-        {"email": "bob@x.com", "password": STRONG, "accepted_terms": True},
+        {
+            "email": "bob@x.com",
+            "password": STRONG,
+            "accepted_terms": True,
+            "preferred_callsign": "A",
+        },
         HTTP_AUTHORIZATION="Bearer stale",
     )
     assert resp.status_code == 201

@@ -19,6 +19,7 @@ def register_and_resend(api_client):
         "email": "bob@x.com",
         "password": "tr0ub4dor & horse battery",
         "accepted_terms": True,
+        "preferred_callsign": "ALPHA 1",
     }
     return api_client.post(reverse("auth-register"), body, format="json").json()
 

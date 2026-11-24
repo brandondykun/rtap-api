@@ -57,10 +57,17 @@ def auth_response(user, pair) -> dict:
     return AuthResponseSerializer({"user": user, "tokens": pair}).data
 
 
+CALLSIGN_NEEDED = "Choose a callsign: it's what your team sees."
+
+
 class RegisterSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
-    preferred_callsign = serializers.CharField(required=False, allow_blank=True, max_length=40)
+    preferred_callsign = serializers.CharField(
+        max_length=40,
+        help_text="Required: what the person's team sees. Letters, digits, spaces or hyphens.",
+        error_messages={"required": CALLSIGN_NEEDED, "blank": CALLSIGN_NEEDED},
+    )
     device_label = serializers.CharField(required=False, allow_blank=True, max_length=100)
     accepted_terms = serializers.BooleanField(
         help_text="Must be true: the person agrees to the Terms and Privacy Policy. The server"
