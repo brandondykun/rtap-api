@@ -711,3 +711,114 @@ def test_events_after_id():
         p["name"]: p for p in paths["/api/v1/missions/{mission_id}/events/"]["get"]["parameters"]
     }
     assert params["after_id"]["schema"]["type"] == "integer"
+
+
+def test_event_stores_the_actor_callsign_at_the_time():
+    owner = make_user("o@x.com")
+    owner.preferred_callsign = "VIPER 1"
+    owner.save()
+    mission = make_mission(owner)
+    client = client_for(owner)
+    make_item(client, mission)
+    owner.preferred_callsign = "VIPER 2"
+    owner.save()
+
+    assert MissionEvent.objects.get().actor_callsign == "VIPER 1"
+    [event] = ok_events(client, mission)
+    assert event["actor_callsign"] == "VIPER 1"
+
+
+def ok_events(client, mission):
+    res = client.get(events_url(mission))
+    assert res.status_code == 200, res.json()
+    return res.json()["results"]
+
+
+def test_event_by_public_id_string_looks_up_the_callsign():
+    from missions import events
+
+    owner = make_user("o@x.com")
+    owner.preferred_callsign = "VIPER 1"
+    owner.save()
+    mission = make_mission(owner)
+    for actor in (owner.public_id, "ZZZZZZZZZ"):
+        events.record(
+            mission,
+            actor,
+            subject="mission",
+            subject_id=mission.id,
+            action="updated",
+            occurred_at=now_ms(),
+        )
+    stored = list(MissionEvent.objects.order_by("id").values_list("actor_callsign", flat=True))
+    assert stored == ["VIPER 1", ""]
+
+
+def add_event_at(mission, received_at):
+    event = MissionEvent.objects.create(
+        mission=mission,
+        actor_public_id="AAAAAAAAA",
+        occurred_at=now_ms(),
+        subject="mission",
+        subject_id=str(mission.id),
+        action="updated",
+    )
+    MissionEvent.objects.filter(pk=event.pk).update(received_at=received_at)
+    return event.pk
+
+
+def test_lapsed_member_sees_events_received_before_their_last_subscription_ended():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from subscriptions.models import Subscription
+
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com", subscribed=False)
+    mission = make_mission(owner, members=[member])
+    now = timezone.now()
+
+    def sub(start_days, end_days):
+        Subscription.objects.create(
+            user=member,
+            starts_at=now - timedelta(days=start_days),
+            expires_at=now - timedelta(days=end_days),
+        )
+
+    sub(100, 90)  # A
+    first = add_event_at(mission, now - timedelta(days=95))
+    between = add_event_at(mission, now - timedelta(days=80))
+    sub(70, 60)  # B
+    during = add_event_at(mission, now - timedelta(days=65))
+    add_event_at(mission, now - timedelta(days=10))
+
+    res = client_for(member).get(events_url(mission))
+    assert res.status_code == 200, res.json()
+    assert {e["id"] for e in res.json()["results"]} == {first, between, during}
+
+
+def test_never_subscribed_member_sees_no_events():
+    from django.utils import timezone
+
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com", subscribed=False)
+    mission = make_mission(owner, members=[member])
+    add_event_at(mission, timezone.now())
+    res = client_for(member).get(events_url(mission))
+    assert res.status_code == 200
+    assert res.json()["results"] == []
+
+
+def test_subscribed_member_sees_every_event():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    old = add_event_at(mission, timezone.now() - timedelta(days=400))
+    new = add_event_at(mission, timezone.now())
+    res = client_for(member).get(events_url(mission))
+    assert {e["id"] for e in res.json()["results"]} == {old, new}

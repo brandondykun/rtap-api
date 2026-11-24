@@ -67,6 +67,7 @@ class EventSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "actor_public_id",
+            "actor_callsign",
             "occurred_at",
             "received_at",
             "subject",

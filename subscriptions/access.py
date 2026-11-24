@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from django.utils import timezone
 
@@ -15,6 +15,23 @@ def active_subscription(user, at: datetime | None = None) -> Subscription | None
         .order_by("-expires_at")
         .first()
     )
+
+
+def history_cutoff(user) -> datetime | None:
+    """Events received before this are visible to the user; None means no limit.
+
+    None while subscribed. Otherwise the end of their latest ended subscription, or the epoch
+    (nothing visible) if they never had one."""
+    if active_subscription(user) is not None:
+        return None
+    now = timezone.now()
+    last_end = (
+        Subscription.objects.filter(user=user, expires_at__lte=now)
+        .order_by("-expires_at")
+        .values_list("expires_at", flat=True)
+        .first()
+    )
+    return last_end or datetime.fromtimestamp(0, tz=UTC)
 
 
 def require_subscription(user) -> Subscription:

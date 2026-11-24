@@ -6,7 +6,7 @@ update logs exactly the columns written (none -> no event), a delete logs a snap
 before the row goes.
 
 Conventions:
-- `actor_public_id`: the acting user's public ID.
+- `actor_public_id`: the acting user's public ID; `actor_callsign` is their callsign at the time.
 - `occurred_at`: an upload operation's edit time (ms); the server's clock for membership and
   invite actions.
 - `invite` events: `subject_id` is the invite's id; `target_public_id` is always the invitee
@@ -104,10 +104,20 @@ def record(
     sidc: str | None = "",
 ) -> None:
     """Append one event. Call inside the transaction that makes the change."""
-    actor_public_id = actor.public_id if isinstance(actor, User) else (actor or "")
+    if isinstance(actor, User):
+        actor_public_id, actor_callsign = actor.public_id, actor.preferred_callsign
+    else:
+        actor_public_id = actor or ""
+        actor_callsign = (
+            User.objects.filter(public_id=actor_public_id)
+            .values_list("preferred_callsign", flat=True)
+            .first()
+            or ""
+        )
     MissionEvent.objects.create(
         mission_id=mission.pk,
         actor_public_id=actor_public_id,
+        actor_callsign=actor_callsign,
         occurred_at=occurred_at,
         subject=subject,
         subject_id=str(subject_id),
