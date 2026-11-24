@@ -13,6 +13,8 @@ DEFAULT_MAX_UPLOAD_BYTES = 10_485_760
 MIN_MISSION_SEATS = 2
 DEFAULT_DELETED_IDS_RETENTION_DAYS = 365
 MIN_DELETED_IDS_RETENTION_DAYS = 180
+DEFAULT_EVENT_RETENTION_DAYS = 30
+MIN_EVENT_RETENTION_DAYS = 7
 
 # The rate strings DRF's SimpleRateThrottle parses: "<count>/<period>" (it reads the first letter).
 RATE_PATTERN = re.compile(r"^[1-9]\d*/(s|sec|second|m|min|minute|h|hour|d|day)$")
@@ -57,6 +59,12 @@ class SiteSettings(models.Model):
         help_text="Days a deleted row's id is kept so a late upload can't bring the row back. "
         "At least 180.",
     )
+    event_retention_days = models.PositiveIntegerField(
+        default=DEFAULT_EVENT_RETENTION_DAYS,
+        # The pre-deploy migration runs while the old code, which doesn't know the column, serves.
+        db_default=DEFAULT_EVENT_RETENTION_DAYS,
+        help_text="Days a mission's activity events are kept. At least 7.",
+    )
     rate_mission_invite = rate_field("30/hour")
     rate_sync_upload = rate_field("600/min")
     rate_user_lookup = rate_field("30/min")
@@ -87,6 +95,8 @@ class SiteSettings(models.Model):
             errors["max_upload_bytes"] = f"At least {DEFAULT_MAX_UPLOAD_BYTES:,}."
         if self.deleted_ids_retention_days < MIN_DELETED_IDS_RETENTION_DAYS:
             errors["deleted_ids_retention_days"] = f"At least {MIN_DELETED_IDS_RETENTION_DAYS}."
+        if self.event_retention_days < MIN_EVENT_RETENTION_DAYS:
+            errors["event_retention_days"] = f"At least {MIN_EVENT_RETENTION_DAYS}."
         if errors:
             raise ValidationError(errors)
 

@@ -23,6 +23,9 @@ Conventions:
 """
 
 import time
+from datetime import timedelta
+
+from django.utils import timezone
 
 from accounts.models import User
 
@@ -156,3 +159,10 @@ def record_invite(mission, actor, invite, action: str) -> None:
         target_public_id=invitee.public_id,
         subject_name=invitee.preferred_callsign,
     )
+
+
+def prune(retention_days: int) -> int:
+    """Delete events received before the retention limit; returns how many went."""
+    cutoff = timezone.now() - timedelta(days=retention_days)
+    deleted, _ = MissionEvent.objects.filter(received_at__lt=cutoff).delete()
+    return deleted

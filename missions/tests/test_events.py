@@ -822,3 +822,36 @@ def test_subscribed_member_sees_every_event():
     new = add_event_at(mission, timezone.now())
     res = client_for(member).get(events_url(mission))
     assert {e["id"] for e in res.json()["results"]} == {old, new}
+
+
+def test_prune_deletes_events_received_before_the_cutoff():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from missions import events
+
+    mission = make_mission(make_user("o@x.com"))
+    old = add_event_at(mission, timezone.now() - timedelta(days=31))
+    new = add_event_at(mission, timezone.now() - timedelta(days=29))
+    assert events.prune(30) == 1
+    assert set(MissionEvent.objects.filter(pk__in=[old, new]).values_list("pk", flat=True)) == {new}
+
+
+def test_prune_events_command_uses_the_site_setting():
+    from datetime import timedelta
+    from io import StringIO
+
+    from django.core.management import call_command
+    from django.utils import timezone
+
+    from core.models import SiteSettings
+
+    SiteSettings(event_retention_days=10).save()
+    mission = make_mission(make_user("o@x.com"))
+    old = add_event_at(mission, timezone.now() - timedelta(days=11))
+    new = add_event_at(mission, timezone.now() - timedelta(days=9))
+    out = StringIO()
+    call_command("prune_events", stdout=out)
+    assert set(MissionEvent.objects.filter(pk__in=[old, new]).values_list("pk", flat=True)) == {new}
+    assert "Pruned 1 events." in out.getvalue()

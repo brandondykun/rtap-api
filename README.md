@@ -135,6 +135,10 @@ https://docs.digitalocean.com/products/app-platform/reference/app-spec/) runs
 docker compose exec web python manage.py purge_deleted_accounts
 ```
 
+The same job then runs `prune_deleted_rows` (deleted-row ids older than the site setting
+`deleted_ids_retention_days`) and `prune_events` (mission events received more than the site
+setting `event_retention_days` ago, 30 by default, at least 7). Run them by hand the same way.
+
 ### Resetting dev data (local only)
 
 `reset_dev_data` deletes every mission and everything in it, including deleted-mission records,
