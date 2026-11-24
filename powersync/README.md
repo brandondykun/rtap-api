@@ -33,8 +33,14 @@ curl -sN --max-time 5 -X POST localhost:8090/sync/stream \
 ```
 
 The reply is newline-delimited JSON: a `checkpoint` with a `my_missions` bucket per mission, `data` lines whose
-`object_type` is `synced_missions` / `synced_map_items` / `synced_overlays` / `synced_map_item_overlays`, then
+`object_type` is `synced_missions` / `synced_map_items` / `synced_overlays` / `synced_map_item_overlays` / `synced_mission_events`, then
 `checkpoint_complete`. Locally `POST /api/v1/subscriptions/test/` turns a test subscription on (`DELETE` turns it off).
+
+## Mission events
+
+`mission_events` joins the publication in `missions/0007_powersync_publication_events` and syncs as
+`synced_mission_events`. Its `id` is a bigint, and PowerSync 1.29 accepts `CAST(id AS TEXT) AS id` in the stream query
+(the client sees `"id":"264"`). `fields` and `values` are renamed `changed_fields` and `new_values` and arrive as JSON text.
 
 ## Phone
 
