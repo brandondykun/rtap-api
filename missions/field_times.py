@@ -16,6 +16,16 @@ def edit_time(data: dict, now_ms: int) -> int:
     return min(at, now_ms)
 
 
+def create_time(data: dict, now_ms: int) -> int:
+    """When a row was made: its `created_at`, clamped to the server's clock. Dates a row's
+    "created" event; its field times still come from `edit_time` (a first copy sends a row
+    edited after it was made as one PUT)."""
+    at = data.get("created_at")
+    if at is None:
+        return edit_time(data, now_ms)
+    return min(at, now_ms)
+
+
 def _has_updated_at(row) -> bool:
     return any(field.name == "updated_at" for field in row._meta.concrete_fields)
 

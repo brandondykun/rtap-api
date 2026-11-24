@@ -855,3 +855,61 @@ def test_prune_events_command_uses_the_site_setting():
     call_command("prune_events", stdout=out)
     assert set(MissionEvent.objects.filter(pk__in=[old, new]).values_list("pk", flat=True)) == {new}
     assert "Pruned 1 events." in out.getvalue()
+
+
+def test_created_events_are_dated_when_the_row_was_created():
+    """A first copy uploads a row edited after it was made (e.g. renamed) as one PUT: its
+    "added" event is dated when it was made, not at its last edit."""
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    made, edited = now_ms() - 50_000, now_ms() - 10_000
+    item_id, overlay_id, mission_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    ok(
+        upload(
+            client,
+            [
+                op("PUT", "missions", mission_id, {**mission_data(t=edited), "created_at": made}),
+                op(
+                    "PUT",
+                    "map_items",
+                    item_id,
+                    {**item_data(mission, t=edited), "created_at": made},
+                ),
+                op(
+                    "PUT",
+                    "overlays",
+                    overlay_id,
+                    {**overlay_data(mission, t=edited), "created_at": made},
+                ),
+            ],
+        )
+    )
+    times = {e.subject: e.occurred_at for e in new_events() if e.action == "created"}
+    assert times == {"mission": made, "map_item": made, "overlay": made}
+
+
+def test_created_event_time_is_held_to_the_server_clock():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    future = now_ms() + 3_600_000
+    before = now_ms()
+    ok(upload(client, [op("PUT", "overlays", uuid.uuid4(), {**overlay_data(mission, t=future)})]))
+    [created] = new_events()
+    assert before <= created.occurred_at <= now_ms()
+
+
+def test_an_edit_is_still_dated_at_its_edit_time():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    made = now_ms() - 50_000
+    overlay_id = uuid.uuid4()
+    ok(upload(client, [op("PUT", "overlays", overlay_id, overlay_data(mission, t=made))]))
+    after = last_id()
+    edited = now_ms() - 10_000
+    patch = {"name": "Phase 2", "updated_at": edited}
+    ok(upload(client, [op("PATCH", "overlays", overlay_id, patch)]))
+    [updated] = new_events(after)
+    assert (updated.action, updated.occurred_at) == ("updated", edited)

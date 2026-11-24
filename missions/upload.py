@@ -18,7 +18,7 @@ from accounts.models import User
 from core.exceptions import ApiError
 
 from . import deleted_rows, events
-from .field_times import apply_fields, edit_time
+from .field_times import apply_fields, create_time, edit_time
 from .lifecycle import end_mission
 from .models import (
     MapItem,
@@ -253,7 +253,9 @@ class MissionHandler(TableHandler):
                 self._put(ctx, index, id, data, retry=False)
                 return
             MissionMember.objects.create(mission=mission, user=ctx.user)
-            self.log_write(ctx, mission, mission, events.CREATED, at, written)
+            self.log_write(
+                ctx, mission, mission, events.CREATED, create_time(values, ctx.now_ms), written
+            )
             return
         written = apply_fields(mission, self._values(values), at)
         mission.save()
@@ -422,7 +424,7 @@ class ChildHandler(TableHandler):
         at = edit_time(values, ctx.now_ms)
         written = apply_fields(row, self._values(values), at)
         _insert(lambda: row.save(force_insert=True))
-        self.log_write(ctx, mission, row, events.CREATED, at, written)
+        self.log_write(ctx, mission, row, events.CREATED, create_time(values, ctx.now_ms), written)
 
     def patch(self, ctx, index, id, data):
         row, mission = self._locked(id)
