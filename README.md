@@ -144,8 +144,10 @@ It refuses unless `DJANGO_DEBUG` is on and asks first (`--yes` skips the questio
 sync receive the deletions and empty too.
 
 ```sh
-docker compose exec web python manage.py reset_dev_data
+scripts/reset-dev-data.sh             # asks first; add --yes to skip, --accounts for accounts too
 ```
+
+It runs `docker compose exec web python manage.py reset_dev_data` with any flags you pass.
 
 To start over with the fixtures on a phone: reset the server, then on the phone Dev → Fresh
 install, Dev → Reset to fixtures (signed out), sign in and add the device's missions. With the
