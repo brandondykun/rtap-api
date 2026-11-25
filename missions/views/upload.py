@@ -15,6 +15,7 @@ from core.schema import error_responses
 from core.site_settings import get_site_settings
 from missions.upload import apply_batch, ensure_storable, invalid, store_refusal
 from missions.upload_serializers import UploadResponseSerializer, UploadSerializer
+from subscriptions.access import require_subscription
 
 
 def _too_large() -> ApiError:
@@ -85,6 +86,7 @@ class SyncUploadView(ThrottledView):
             " missions, map items, overlays and their links), all or nothing. Ids are the"
             " device's own UUIDs. When two people edit the same field, the later edit wins,"
             " field by field.\n\n"
+            "Needs an active subscription (403 `subscription_required`, nothing stored).\n\n"
             "- **200:** applied. Operations that couldn't apply because of someone else's change"
             " (for example the row was deleted) are listed in `set_aside`; they are stored on the"
             " server, and the app should tell the user.\n"
@@ -97,6 +99,8 @@ class SyncUploadView(ThrottledView):
         ),
     )
     def post(self, request):
+        # Before the body is read: without a subscription nothing is applied or stored.
+        require_subscription(request.user)
         site = get_site_settings()
         length = _content_length(request.META)
         # Django can't read a body over DATA_UPLOAD_MAX_MEMORY_SIZE; anything up to it is read,

@@ -539,7 +539,7 @@ def test_overlay_and_mission_events():
         ["name"],
         {"name": "Bravo"},
     )
-    assert renamed.subject_name == "Bravo"
+    assert renamed.subject_name == "Alpha"  # the name before the rename
 
     from missions.models import Mission
 
@@ -557,7 +557,7 @@ def test_overlay_and_mission_events():
     assert (o_renamed.action, o_renamed.values, o_renamed.subject_name) == (
         "updated",
         {"name": "Phase 2"},
-        "Phase 2",
+        "Phase 1",  # the name before the rename
     )
 
     mark = last_id()
@@ -711,3 +711,234 @@ def test_events_after_id():
         p["name"]: p for p in paths["/api/v1/missions/{mission_id}/events/"]["get"]["parameters"]
     }
     assert params["after_id"]["schema"]["type"] == "integer"
+
+
+def test_event_stores_the_actor_callsign_at_the_time():
+    owner = make_user("o@x.com")
+    owner.preferred_callsign = "VIPER 1"
+    owner.save()
+    mission = make_mission(owner)
+    client = client_for(owner)
+    make_item(client, mission)
+    owner.preferred_callsign = "VIPER 2"
+    owner.save()
+
+    assert MissionEvent.objects.get().actor_callsign == "VIPER 1"
+    [event] = ok_events(client, mission)
+    assert event["actor_callsign"] == "VIPER 1"
+
+
+def ok_events(client, mission):
+    res = client.get(events_url(mission))
+    assert res.status_code == 200, res.json()
+    return res.json()["results"]
+
+
+def test_event_by_public_id_string_looks_up_the_callsign():
+    from missions import events
+
+    owner = make_user("o@x.com")
+    owner.preferred_callsign = "VIPER 1"
+    owner.save()
+    mission = make_mission(owner)
+    for actor in (owner.public_id, "ZZZZZZZZZ"):
+        events.record(
+            mission,
+            actor,
+            subject="mission",
+            subject_id=mission.id,
+            action="updated",
+            occurred_at=now_ms(),
+        )
+    stored = list(MissionEvent.objects.order_by("id").values_list("actor_callsign", flat=True))
+    assert stored == ["VIPER 1", ""]
+
+
+def add_event_at(mission, received_at):
+    event = MissionEvent.objects.create(
+        mission=mission,
+        actor_public_id="AAAAAAAAA",
+        occurred_at=now_ms(),
+        subject="mission",
+        subject_id=str(mission.id),
+        action="updated",
+    )
+    MissionEvent.objects.filter(pk=event.pk).update(received_at=received_at)
+    return event.pk
+
+
+def test_lapsed_member_sees_events_received_before_their_last_subscription_ended():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from subscriptions.models import Subscription
+
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com", subscribed=False)
+    mission = make_mission(owner, members=[member])
+    now = timezone.now()
+
+    def sub(start_days, end_days):
+        Subscription.objects.create(
+            user=member,
+            starts_at=now - timedelta(days=start_days),
+            expires_at=now - timedelta(days=end_days),
+        )
+
+    sub(100, 90)  # A
+    first = add_event_at(mission, now - timedelta(days=95))
+    between = add_event_at(mission, now - timedelta(days=80))
+    sub(70, 60)  # B
+    during = add_event_at(mission, now - timedelta(days=65))
+    add_event_at(mission, now - timedelta(days=10))
+
+    res = client_for(member).get(events_url(mission))
+    assert res.status_code == 200, res.json()
+    assert {e["id"] for e in res.json()["results"]} == {first, between, during}
+
+
+def test_never_subscribed_member_sees_no_events():
+    from django.utils import timezone
+
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com", subscribed=False)
+    mission = make_mission(owner, members=[member])
+    add_event_at(mission, timezone.now())
+    res = client_for(member).get(events_url(mission))
+    assert res.status_code == 200
+    assert res.json()["results"] == []
+
+
+def test_subscribed_member_sees_every_event():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com")
+    mission = make_mission(owner, members=[member])
+    old = add_event_at(mission, timezone.now() - timedelta(days=400))
+    new = add_event_at(mission, timezone.now())
+    res = client_for(member).get(events_url(mission))
+    assert {e["id"] for e in res.json()["results"]} == {old, new}
+
+
+def test_prune_deletes_events_received_before_the_cutoff():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from missions import events
+
+    mission = make_mission(make_user("o@x.com"))
+    old = add_event_at(mission, timezone.now() - timedelta(days=31))
+    new = add_event_at(mission, timezone.now() - timedelta(days=29))
+    assert events.prune(30) == 1
+    assert set(MissionEvent.objects.filter(pk__in=[old, new]).values_list("pk", flat=True)) == {new}
+
+
+def test_prune_events_command_uses_the_site_setting():
+    from datetime import timedelta
+    from io import StringIO
+
+    from django.core.management import call_command
+    from django.utils import timezone
+
+    from core.models import SiteSettings
+
+    SiteSettings(event_retention_days=10).save()
+    mission = make_mission(make_user("o@x.com"))
+    old = add_event_at(mission, timezone.now() - timedelta(days=11))
+    new = add_event_at(mission, timezone.now() - timedelta(days=9))
+    out = StringIO()
+    call_command("prune_events", stdout=out)
+    assert set(MissionEvent.objects.filter(pk__in=[old, new]).values_list("pk", flat=True)) == {new}
+    assert "Pruned 1 events." in out.getvalue()
+
+
+def test_created_events_are_dated_when_the_row_was_created():
+    """A first copy uploads a row edited after it was made (e.g. renamed) as one PUT: its
+    "added" event is dated when it was made, not at its last edit."""
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    made, edited = now_ms() - 50_000, now_ms() - 10_000
+    item_id, overlay_id, mission_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    ok(
+        upload(
+            client,
+            [
+                op("PUT", "missions", mission_id, {**mission_data(t=edited), "created_at": made}),
+                op(
+                    "PUT",
+                    "map_items",
+                    item_id,
+                    {**item_data(mission, t=edited), "created_at": made},
+                ),
+                op(
+                    "PUT",
+                    "overlays",
+                    overlay_id,
+                    {**overlay_data(mission, t=edited), "created_at": made},
+                ),
+            ],
+        )
+    )
+    times = {e.subject: e.occurred_at for e in new_events() if e.action == "created"}
+    assert times == {"mission": made, "map_item": made, "overlay": made}
+
+
+def test_created_event_time_is_held_to_the_server_clock():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    future = now_ms() + 3_600_000
+    before = now_ms()
+    ok(upload(client, [op("PUT", "overlays", uuid.uuid4(), {**overlay_data(mission, t=future)})]))
+    [created] = new_events()
+    assert before <= created.occurred_at <= now_ms()
+
+
+def test_an_edit_is_still_dated_at_its_edit_time():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    client = client_for(owner)
+    made = now_ms() - 50_000
+    overlay_id = uuid.uuid4()
+    ok(upload(client, [op("PUT", "overlays", overlay_id, overlay_data(mission, t=made))]))
+    after = last_id()
+    edited = now_ms() - 10_000
+    patch = {"name": "Phase 2", "updated_at": edited}
+    ok(upload(client, [op("PATCH", "overlays", overlay_id, patch)]))
+    [updated] = new_events(after)
+    assert (updated.action, updated.occurred_at) == ("updated", edited)
+
+
+def test_an_update_names_the_row_as_it_was_before_the_change():
+    """A rename's event keeps both names: `subject_name` from before, `values` the new one."""
+    owner = make_user("o@x.com")
+    mission = make_mission(owner, name="Op 1")
+    client = client_for(owner)
+    item_id = make_item(client, mission)  # "Bridge"
+    overlay_id = make_overlay(client, mission)  # "Phase 1"
+    after = last_id()
+    t = now_ms()
+    ok(
+        upload(
+            client,
+            [
+                op("PATCH", "missions", mission.id, {"name": "Op Iron", "updated_at": t}),
+                op("PATCH", "map_items", item_id, {"name": "Ford", "updated_at": t}),
+                op("PATCH", "overlays", overlay_id, {"name": "Phase 2", "updated_at": t}),
+                op("PATCH", "map_items", item_id, {"notes": "deep", "updated_at": t + 1}),
+            ],
+        )
+    )
+    got = [(e.subject, e.subject_name, e.values) for e in new_events(after)]
+    assert got == [
+        ("mission", "Op 1", {"name": "Op Iron"}),
+        ("map_item", "Bridge", {"name": "Ford"}),
+        ("overlay", "Phase 1", {"name": "Phase 2"}),
+        ("map_item", "Ford", {"notes": "deep"}),
+    ]

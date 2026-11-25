@@ -23,6 +23,17 @@ def test_retention_has_database_default():
     assert field.db_default == 365
 
 
+def test_event_retention_default_and_database_default(db):
+    assert get_site_settings().event_retention_days == 30
+    assert SiteSettings._meta.get_field("event_retention_days").db_default == 30
+
+
+def test_event_retention_has_a_minimum():
+    with pytest.raises(ValidationError) as exc:
+        SiteSettings(event_retention_days=6).full_clean()
+    assert exc.value.message_dict["event_retention_days"] == ["At least 7."]
+
+
 def test_save_clears_cache(db):
     assert get_site_settings().max_mission_seats == 50
     SiteSettings(max_mission_seats=7).save()
@@ -37,6 +48,7 @@ def test_save_clears_cache(db):
         ("max_upload_bytes", 1_000),
         ("rate_auth_login", "lots"),
         ("deleted_ids_retention_days", 179),
+        ("event_retention_days", 6),
     ],
 )
 def test_floors(db, field, value):

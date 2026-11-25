@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "core",
     "accounts",
     "missions",
+    "subscriptions",
 ]
 
 MIDDLEWARE = [
@@ -173,6 +174,8 @@ JWT_PREVIOUS_PUBLIC_KEY = os.environ.get("JWT_PREVIOUS_PUBLIC_KEY", "").replace(
 JWT_PREVIOUS_KEY_ID = os.environ.get("JWT_PREVIOUS_KEY_ID", "")
 JWT_AUDIENCE = os.environ.get("JWT_AUDIENCE", "rtap")
 JWT_ISSUER = os.environ.get("JWT_ISSUER", "rtap-api")
+# The sync pass's audience: the only one PowerSync accepts (access tokens can't open sync).
+JWT_SYNC_AUDIENCE = os.environ.get("JWT_SYNC_AUDIENCE", "rtap-sync")
 # Without a key, a local one is generated in BASE_DIR/.jwt-dev-key.pem (never in production).
 JWT_ALLOW_DEV_KEY = env_bool("JWT_ALLOW_DEV_KEY", DEBUG)
 if not JWT_PRIVATE_KEY and not JWT_ALLOW_DEV_KEY:
@@ -182,6 +185,15 @@ AUTH_ACCESS_TOKEN_MINUTES = int(os.environ.get("AUTH_ACCESS_TOKEN_MINUTES", "15"
 AUTH_REFRESH_INACTIVITY_DAYS = int(os.environ.get("AUTH_REFRESH_INACTIVITY_DAYS", "180"))
 AUTH_REFRESH_GRACE_SECONDS = int(os.environ.get("AUTH_REFRESH_GRACE_SECONDS", "30"))
 ACCOUNT_DELETION_DAYS = int(os.environ.get("ACCOUNT_DELETION_DAYS", "30"))
+
+# Sync: the PowerSync service URL handed to the app with each sync pass. Empty means sync isn't
+# offered (POST sync/token/ answers 503 sync_unavailable). A pass lives SYNC_TOKEN_MINUTES, never
+# past the end of the user's subscription.
+POWERSYNC_URL = os.environ.get("POWERSYNC_URL", "")
+SYNC_TOKEN_MINUTES = int(os.environ.get("SYNC_TOKEN_MINUTES", "5"))
+
+# Development only: lets a confirmed user turn a test subscription on and off.
+SUBSCRIPTION_TEST_GRANTS = env_bool("SUBSCRIPTION_TEST_GRANTS", False)
 
 # App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
 # internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.

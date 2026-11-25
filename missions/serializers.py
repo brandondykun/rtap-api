@@ -67,6 +67,7 @@ class EventSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "actor_public_id",
+            "actor_callsign",
             "occurred_at",
             "received_at",
             "subject",
@@ -91,3 +92,23 @@ class EventFilterSerializer(serializers.Serializer):
     )
     subject_id = serializers.CharField(required=False, max_length=64)
     actor = serializers.CharField(required=False, max_length=32, help_text="A public ID.")
+
+
+class SyncLimitsSerializer(serializers.Serializer):
+    max_upload_bytes = serializers.IntegerField(help_text="Most bytes one upload may carry.")
+    max_upload_operations = serializers.IntegerField(
+        help_text="Most operations one upload may carry."
+    )
+    fields = serializers.DictField(
+        child=serializers.DictField(child=serializers.IntegerField()),
+        help_text="Per table, each text column's maximum length (characters).",
+    )
+
+
+class SyncTokenSerializer(serializers.Serializer):
+    token = serializers.CharField(help_text="The sync pass: a JWT only PowerSync accepts.")
+    expires_at = serializers.DateTimeField(
+        help_text="When the pass expires (never after the subscription ends)."
+    )
+    endpoint = serializers.URLField(help_text="The PowerSync service to connect to.")
+    limits = SyncLimitsSerializer(help_text="What one upload may hold; check before queueing.")

@@ -18,7 +18,7 @@ from accounts.models import User
 from core.exceptions import ApiError
 
 from . import deleted_rows, events
-from .field_times import apply_fields, edit_time
+from .field_times import apply_fields, create_time, edit_time
 from .lifecycle import end_mission
 from .models import (
     MapItem,
@@ -178,7 +178,13 @@ class TableHandler:
         """Display snapshots for the row's events: subject_name, item_kind, sidc."""
         return {"subject_name": row.name}
 
-    def log(self, ctx, mission, row, action: str, at: int, columns=(), values=None) -> None:
+    def log(
+        self, ctx, mission, row, action: str, at: int, columns=(), values=None, name=None
+    ) -> None:
+        """`name`: the row's name before an update, so a rename's event keeps both names."""
+        details = self.details(row)
+        if name is not None:
+            details["subject_name"] = name
         events.record(
             mission,
             ctx.user,
@@ -188,14 +194,15 @@ class TableHandler:
             occurred_at=at,
             fields=columns,
             values=events.snapshot(row, columns) if values is None else values,
-            **self.details(row),
+            **details,
         )
 
-    def log_write(self, ctx, mission, row, action: str, at: int, written) -> None:
-        """Log a create (every value written) or an update (only if a real column was written)."""
+    def log_write(self, ctx, mission, row, action: str, at: int, written, name=None) -> None:
+        """Log a create (every value written) or an update (only if a real column was written).
+        `name`: the row's name before an update."""
         columns = events.changed(written)
         if action == events.CREATED or columns:
-            self.log(ctx, mission, row, action, at, columns)
+            self.log(ctx, mission, row, action, at, columns, name=name)
 
     def put(self, ctx: Context, index: int, id: uuid.UUID, data: dict) -> None:
         raise invalid(index, f"PUT of {self.table} isn't supported yet.")
@@ -253,11 +260,14 @@ class MissionHandler(TableHandler):
                 self._put(ctx, index, id, data, retry=False)
                 return
             MissionMember.objects.create(mission=mission, user=ctx.user)
-            self.log_write(ctx, mission, mission, events.CREATED, at, written)
+            self.log_write(
+                ctx, mission, mission, events.CREATED, create_time(values, ctx.now_ms), written
+            )
             return
+        name = mission.name
         written = apply_fields(mission, self._values(values), at)
         mission.save()
-        self.log_write(ctx, mission, mission, events.UPDATED, at, written)
+        self.log_write(ctx, mission, mission, events.UPDATED, at, written, name=name)
 
     def patch(self, ctx, index, id, data):
         mission = lock_mission(id)
@@ -280,9 +290,10 @@ class MissionHandler(TableHandler):
                 raise forbidden(index, "Only the mission's owner can change it.")
         values = validated(index, MissionDataSerializer, data, partial=True)
         at = edit_time(values, ctx.now_ms)
+        name = mission.name
         written = apply_fields(mission, self._values(values), at)
         mission.save()
-        self.log_write(ctx, mission, mission, events.UPDATED, at, written)
+        self.log_write(ctx, mission, mission, events.UPDATED, at, written, name=name)
 
     def delete(self, ctx, index, id, data):
         mission = lock_mission(id)
@@ -352,12 +363,13 @@ class ChildHandler(TableHandler):
 
     def _write(self, ctx: Context, mission: Mission, row, values: dict) -> None:
         at = edit_time(values, ctx.now_ms)
+        name = self.details(row)["subject_name"]
         written = apply_fields(row, self._values(values), at)
         if written:
             if self.stamps_updated_by:
                 row.updated_by = ctx.user.public_id
             row.save()
-            self.log_write(ctx, mission, row, events.UPDATED, at, written)
+            self.log_write(ctx, mission, row, events.UPDATED, at, written, name=name)
 
     def _check_unchanged(self, index: int, row, values: dict) -> None:
         if "mission_id" in values and values["mission_id"] != row.mission_id:
@@ -422,7 +434,7 @@ class ChildHandler(TableHandler):
         at = edit_time(values, ctx.now_ms)
         written = apply_fields(row, self._values(values), at)
         _insert(lambda: row.save(force_insert=True))
-        self.log_write(ctx, mission, row, events.CREATED, at, written)
+        self.log_write(ctx, mission, row, events.CREATED, create_time(values, ctx.now_ms), written)
 
     def patch(self, ctx, index, id, data):
         row, mission = self._locked(id)

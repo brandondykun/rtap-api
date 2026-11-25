@@ -225,6 +225,13 @@ class MissionEvent(models.Model):
     id = models.BigAutoField(primary_key=True)
     mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="events")
     actor_public_id = models.CharField(max_length=9)
+    actor_callsign = models.CharField(
+        max_length=16,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The actor's callsign when the event was recorded.",
+    )
     occurred_at = models.BigIntegerField(help_text="The edit time, ms.")
     received_at = models.DateTimeField(auto_now_add=True)
     subject = models.CharField(max_length=32)

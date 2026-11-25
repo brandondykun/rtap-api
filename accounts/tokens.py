@@ -1,4 +1,4 @@
-"""Encode and decode the RS256 access and refresh JWTs."""
+"""Encode and decode the RS256 access and refresh JWTs, and encode the sync pass."""
 
 import uuid
 from dataclasses import dataclass
@@ -37,8 +37,9 @@ def session_revoked() -> ApiError:
 
 
 def audience(typ: Literal["access", "refresh"]) -> str:
-    """Access tokens carry JWT_AUDIENCE, which other JWKS-based verifiers (PowerSync) accept.
-    Refresh tokens get an audience only this API uses, so no such verifier accepts one."""
+    """Access tokens carry JWT_AUDIENCE, for this API only; PowerSync accepts only the sync
+    pass's JWT_SYNC_AUDIENCE (see encode_sync). Refresh tokens get an audience only this API
+    uses, so no other verifier accepts one."""
     return settings.JWT_AUDIENCE if typ == "access" else f"{settings.JWT_ISSUER}/refresh"
 
 
@@ -77,6 +78,25 @@ def encode_refresh(session: "Session") -> tuple[str, datetime]:
         "typ": "refresh",
     }
     return _encode(claims, now, expires_at), expires_at
+
+
+def encode_sync(user, cap: datetime) -> tuple[str, datetime]:
+    """A short sync pass for PowerSync (audience JWT_SYNC_AUDIENCE), expiring no later than
+    `cap` (the end of the user's subscription). This API never decodes it."""
+    kid, key = keys.signing_key()
+    # Whole seconds, as the JWT carries them, so expires_at is exactly the token's exp.
+    now = timezone.now().replace(microsecond=0)
+    expires_at = min(now + timedelta(minutes=settings.SYNC_TOKEN_MINUTES), cap)
+    expires_at = expires_at.replace(microsecond=0)
+    payload = {
+        "sub": str(user.id),
+        "typ": "sync",
+        "iat": now,
+        "exp": expires_at,
+        "iss": settings.JWT_ISSUER,
+        "aud": settings.JWT_SYNC_AUDIENCE,
+    }
+    return jwt.encode(payload, key, algorithm="RS256", headers={"kid": kid}), expires_at
 
 
 def _verify(token: str, key, typ: str, verify_exp: bool = True) -> dict:

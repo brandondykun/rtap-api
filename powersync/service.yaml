@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://unpkg.com/@powersync/service-schema@latest/json-schema/powersync-config.json
+# Local PowerSync service. Production settings: docs/superpowers/notes/2026-11-23-powersync-production.md
+
+telemetry:
+  disable_telemetry_sharing: true
+
+replication:
+  connections:
+    - type: postgresql
+      uri: postgresql://rtap:rtap@db:5432/rtap
+      sslmode: disable
+
+storage:
+  type: postgresql
+  uri: postgresql://rtap:rtap@db:5432/powersync_storage
+  sslmode: disable
+
+port: 8080
+
+sync_config:
+  path: sync-config.yaml
+
+client_auth:
+  jwks_uri: http://web:8080/api/v1/auth/jwks.json
+  # Only the sync pass audience: a normal access token (aud rtap) must not open sync.
+  audience: ["rtap-sync"]

@@ -27,6 +27,7 @@ from unfold.enums import ActionVariant
 from unfold.forms import AdminPasswordChangeForm
 
 from core.admin import BaseAdmin, log_admin_action, redirect_after_action
+from subscriptions.models import Subscription
 
 from . import codes, emails, lifecycle, sessions
 from .admin_forms import UserChangeForm, UserCreationForm
@@ -149,6 +150,16 @@ class TermsAcceptanceInline(TabularInline):
         return False
 
 
+class SubscriptionInline(TabularInline):
+    model = Subscription
+    tab = True
+    verbose_name_plural = "Subscriptions"
+    fields = ("plan", "source", "starts_at", "expires_at", "note")
+    ordering = ("-expires_at",)
+    extra = 0
+    per_page = 20
+
+
 # Users
 
 
@@ -183,7 +194,7 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
     )
     ordering = ("-date_joined",)
     filter_horizontal = ("groups", "user_permissions")
-    inlines = (SessionInline, EmailCodeInline, TermsAcceptanceInline)
+    inlines = (SubscriptionInline, SessionInline, EmailCodeInline, TermsAcceptanceInline)
 
     readonly_fields = (
         "public_id",

@@ -1,6 +1,8 @@
 services:
   db:
     image: postgres:17
+    # Logical replication for PowerSync.
+    command: postgres -c wal_level=logical -c max_wal_senders=10 -c max_replication_slots=10
     environment:
       POSTGRES_USER: rtap
       POSTGRES_PASSWORD: rtap
@@ -28,6 +30,8 @@ services:
       DRF_NUM_PROXIES: "0"
       # No JWT_PRIVATE_KEY locally: a dev key is generated in /app/.jwt-dev-key.pem (git-ignored).
       JWT_ALLOW_DEV_KEY: "true"
+      SUBSCRIPTION_TEST_GRANTS: "true"
+      POWERSYNC_URL: ${POWERSYNC_URL:-http://localhost:8090}
       EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
       DJANGO_ADMIN_PATH: admin/
     ports:
@@ -37,6 +41,35 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # One-shot: creates PowerSync's storage database next to the app database.
+  powersync-setup:
+    image: postgres:17
+    environment:
+      PGPASSWORD: rtap
+    command: >
+      sh -c "psql -h db -U rtap -d rtap -tAc \"SELECT 1 FROM pg_database WHERE datname = 'powersync_storage'\" | grep -q 1
+      || psql -h db -U rtap -d rtap -c 'CREATE DATABASE powersync_storage'"
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Sync service; config in ./powersync (see powersync/README.md).
+  powersync:
+    image: journeyapps/powersync-service:1.29.1
+    command: ["start", "-r", "unified"]
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+    volumes:
+      - ./powersync:/config
+    ports:
+      - "8090:8080"
+    depends_on:
+      web:
+        condition: service_started
+      powersync-setup:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

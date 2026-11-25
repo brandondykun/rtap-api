@@ -1,7 +1,7 @@
 from django.db import transaction
 from django.urls import path
 
-from .views import departures, events, invites, members, upload
+from .views import departures, events, invites, members, sync_token, upload
 
 urlpatterns = [
     path(
@@ -49,6 +49,7 @@ urlpatterns = [
         departures.DepartureAckView.as_view(),
         name="departure-ack",
     ),
+    path("sync/token/", sync_token.SyncTokenView.as_view(), name="sync-token"),
     # Never inside a request-wide transaction: a refused batch is rolled back, but the stored
     # copy of it (RefusedUpload) must commit.
     path(

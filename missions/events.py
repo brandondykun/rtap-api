@@ -6,9 +6,11 @@ update logs exactly the columns written (none -> no event), a delete logs a snap
 before the row goes.
 
 Conventions:
-- `actor_public_id`: the acting user's public ID.
-- `occurred_at`: an upload operation's edit time (ms); the server's clock for membership and
-  invite actions.
+- `actor_public_id`: the acting user's public ID; `actor_callsign` is their callsign at the time.
+- `subject_name`: the row's name at the time; for an `updated` event, before the change (a
+  rename's new name is in `values`).
+- `occurred_at`: an upload operation's edit time (ms), except a `created` event, dated when the
+  row was made (its `created_at`); the server's clock for membership and invite actions.
 - `invite` events: `subject_id` is the invite's id; `target_public_id` is always the invitee
   (for `accepted`/`declined` the invitee is also the actor).
 - `member` events: `subject_id` is the member's public ID (stable across re-joins, and still
@@ -23,6 +25,9 @@ Conventions:
 """
 
 import time
+from datetime import timedelta
+
+from django.utils import timezone
 
 from accounts.models import User
 
@@ -104,10 +109,20 @@ def record(
     sidc: str | None = "",
 ) -> None:
     """Append one event. Call inside the transaction that makes the change."""
-    actor_public_id = actor.public_id if isinstance(actor, User) else (actor or "")
+    if isinstance(actor, User):
+        actor_public_id, actor_callsign = actor.public_id, actor.preferred_callsign
+    else:
+        actor_public_id = actor or ""
+        actor_callsign = (
+            User.objects.filter(public_id=actor_public_id)
+            .values_list("preferred_callsign", flat=True)
+            .first()
+            or ""
+        )
     MissionEvent.objects.create(
         mission_id=mission.pk,
         actor_public_id=actor_public_id,
+        actor_callsign=actor_callsign,
         occurred_at=occurred_at,
         subject=subject,
         subject_id=str(subject_id),
@@ -146,3 +161,10 @@ def record_invite(mission, actor, invite, action: str) -> None:
         target_public_id=invitee.public_id,
         subject_name=invitee.preferred_callsign,
     )
+
+
+def prune(retention_days: int) -> int:
+    """Delete events received before the retention limit; returns how many went."""
+    cutoff = timezone.now() - timedelta(days=retention_days)
+    deleted, _ = MissionEvent.objects.filter(received_at__lt=cutoff).delete()
+    return deleted

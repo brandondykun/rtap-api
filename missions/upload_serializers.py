@@ -233,3 +233,24 @@ class UploadResponseSerializer(serializers.Serializer):
     set_aside = SetAsideSerializer(
         many=True, help_text="Operations not applied because another member got there first."
     )
+
+
+# The device tables whose text columns have a length limit, by the serializer that checks them.
+_LIMITED_TABLES = {
+    "missions": MissionDataSerializer,
+    "map_items": MapItemDataSerializer,
+    "overlays": OverlayDataSerializer,
+}
+
+
+def field_limits() -> dict[str, dict[str, int]]:
+    """Each table's column length limits, read off the data serializers (so the app checks
+    exactly what an upload would refuse). Only columns with a max_length are listed."""
+    return {
+        table: {
+            name: field.max_length
+            for name, field in serializer().fields.items()
+            if getattr(field, "max_length", None) is not None
+        }
+        for table, serializer in _LIMITED_TABLES.items()
+    }

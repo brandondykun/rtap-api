@@ -9,6 +9,7 @@ from core.schema import error_responses
 from missions.access import visible_mission_or_404
 from missions.models import MissionEvent
 from missions.serializers import EventFilterSerializer, EventSerializer
+from subscriptions.access import history_cutoff
 
 
 class EventPagination(CursorPagination):
@@ -37,6 +38,9 @@ class MissionEventsView(ListAPIView):
         filters.is_valid(raise_exception=True)
         params = filters.validated_data
         events = MissionEvent.objects.filter(mission=mission)
+        cutoff = history_cutoff(self.request.user)
+        if cutoff is not None:
+            events = events.filter(received_at__lt=cutoff)
         if "after_id" in params:
             events = events.filter(id__gt=params["after_id"])
         if "since" in params:
@@ -55,8 +59,10 @@ class MissionEventsView(ListAPIView):
             "Everything that has happened in the mission, newest first: map items, overlays and"
             " their links created, changed or deleted (with which fields changed), the mission"
             " renamed, and members and invites coming and going. Each event names who did it."
-            " Active members only. Cursor paginated (`next`/`previous` links, 100 per page by"
-            " default). To catch up, send the newest event id you have seen as `after_id`."
+            " Active members only. Without a subscription, only events received before the"
+            " subscription last ended are returned (none if there never was one)."
+            " Cursor paginated (`next`/`previous` links, 100 per page by default)."
+            " To catch up, send the newest event id you have seen as `after_id`."
         ),
         parameters=[
             OpenApiParameter(

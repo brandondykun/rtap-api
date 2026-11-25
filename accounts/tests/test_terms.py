@@ -16,7 +16,13 @@ PRIVACY = LegalDocument.Kind.PRIVACY
 
 
 def register(client, **overrides):
-    body = {"email": "bob@x.com", "password": STRONG, "accepted_terms": True, **overrides}
+    body = {
+        "email": "bob@x.com",
+        "password": STRONG,
+        "accepted_terms": True,
+        "preferred_callsign": "ALPHA 1",
+        **overrides,
+    }
     return client.post(reverse("auth-register"), body, format="json")
 
 

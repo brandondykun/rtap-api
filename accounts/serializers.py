@@ -1,6 +1,9 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
-from drf_spectacular.utils import extend_schema_serializer
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import serializers
+
+from subscriptions.access import active_subscription
+from subscriptions.serializers import SubscriptionSerializer
 
 from .identity import normalize_callsign
 from .models import User
@@ -8,6 +11,7 @@ from .models import User
 
 class UserSerializer(serializers.ModelSerializer):
     email_confirmed = serializers.BooleanField(read_only=True)
+    subscription = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -18,8 +22,14 @@ class UserSerializer(serializers.ModelSerializer):
             "public_id",
             "preferred_callsign",
             "date_joined",
+            "subscription",
         ]
         read_only_fields = ["id", "email", "public_id", "date_joined"]
+
+    @extend_schema_field(SubscriptionSerializer(allow_null=True))
+    def get_subscription(self, obj):
+        subscription = active_subscription(obj)
+        return SubscriptionSerializer(subscription).data if subscription else None
 
     def validate_preferred_callsign(self, value: str) -> str:
         try:
@@ -47,10 +57,17 @@ def auth_response(user, pair) -> dict:
     return AuthResponseSerializer({"user": user, "tokens": pair}).data
 
 
+CALLSIGN_NEEDED = "Choose a callsign: it's what your team sees."
+
+
 class RegisterSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
-    preferred_callsign = serializers.CharField(required=False, allow_blank=True, max_length=40)
+    preferred_callsign = serializers.CharField(
+        max_length=40,
+        help_text="Required: what the person's team sees. Letters, digits, spaces or hyphens.",
+        error_messages={"required": CALLSIGN_NEEDED, "blank": CALLSIGN_NEEDED},
+    )
     device_label = serializers.CharField(required=False, allow_blank=True, max_length=100)
     accepted_terms = serializers.BooleanField(
         help_text="Must be true: the person agrees to the Terms and Privacy Policy. The server"
