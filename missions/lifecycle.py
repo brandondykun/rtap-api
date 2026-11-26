@@ -6,11 +6,23 @@ keeps syncing to them (read-only) until their device has copied it and acknowled
 Every change here is logged (`missions.events`) in the same transaction.
 """
 
+from datetime import timedelta
+
 from django.db import transaction
 from django.utils import timezone
 
 from . import events
 from .models import Mission, MissionDeparture, MissionMember
+
+ENDED_DAYS = 30
+
+
+def has_recent_departures(mission: Mission) -> bool:
+    """Someone's ended-membership record is newer than 30 days: their other phones may still
+    need the mission, so a deleted mission is kept (the daily prune removes it later)."""
+    return MissionDeparture.objects.filter(
+        mission=mission, at__gte=timezone.now() - timedelta(days=ENDED_DAYS)
+    ).exists()
 
 
 def _lock(mission_id) -> Mission | None:
@@ -121,5 +133,9 @@ def acknowledge_departure(user, mission_id) -> None:
         MissionMember.objects.filter(
             mission=mission, user=user, state=MissionMember.State.DEPARTING
         ).delete()
-        if mission.deleted_at is not None and not mission.members.exists():
+        if (
+            mission.deleted_at is not None
+            and not mission.members.exists()
+            and not has_recent_departures(mission)
+        ):
             mission.delete()

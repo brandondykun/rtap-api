@@ -9,7 +9,7 @@ from django.dispatch import receiver
 from accounts.models import User
 
 from . import deleted_rows, events
-from .lifecycle import end_mission
+from .lifecycle import end_mission, has_recent_departures
 from .models import MapItemOverlay, MapItemOverlayAlias, Mission, MissionInvite, MissionMember
 
 
@@ -60,9 +60,13 @@ def log_account_deleted(sender, instance, **kwargs):
 def drop_empty_deleted_mission(sender, instance, **kwargs):
     """A deleted mission nobody is left to copy (e.g. its last departing member's account was
     purged) has nothing to wait for."""
-    Mission.objects.filter(pk=instance.mission_id, deleted_at__isnull=False).exclude(
-        members__isnull=False
-    ).delete()
+    mission = (
+        Mission.objects.filter(pk=instance.mission_id, deleted_at__isnull=False)
+        .exclude(members__isnull=False)
+        .first()
+    )
+    if mission is not None and not has_recent_departures(mission):
+        mission.delete()
 
 
 # Missions being fully deleted, each with the origins (the object or queryset whose delete()

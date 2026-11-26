@@ -8,11 +8,10 @@ from rest_framework.views import APIView
 
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
-from missions.lifecycle import acknowledge_departure
+from missions.lifecycle import ENDED_DAYS, acknowledge_departure
 from missions.models import MissionDeparture, MissionMember
 from missions.serializers import DepartureSerializer
 
-ENDED_DAYS = 30
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
 
 

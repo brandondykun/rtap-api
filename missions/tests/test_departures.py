@@ -96,6 +96,9 @@ def test_last_ack_hard_deletes():
     assert ack(a, mission).status_code == 204
     assert Mission.objects.filter(pk=mission.pk).exists()
     assert ack(b, mission).status_code == 204
+    assert Mission.objects.filter(pk=mission.pk).exists()  # kept for the accounts' other phones
+    MissionDeparture.objects.update(at=timezone.now() - timedelta(days=31))
+    call_command("prune_deleted_rows")
     assert not Mission.objects.filter(pk=mission.pk).exists()
     assert not MapItem.objects.exists()
 
@@ -320,3 +323,29 @@ def test_prune_drops_old_records():
     MissionDeparture.objects.update(at=timezone.now() - timedelta(days=181))
     call_command("prune_deleted_rows")
     assert MissionDeparture.objects.count() == 0
+
+
+def test_last_ack_keeps_deleted_mission_for_other_phones():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    end_mission(mission)
+    assert ack(a, mission).status_code == 204
+    assert Mission.objects.filter(pk=mission.pk).exists()
+    response = upload_item(a, mission)
+    assert response.status_code == 422
+    assert response.json()["code"] == "mission_departing"
+    (item,) = departures(a)
+    assert (item["reason"], item["pending"]) == ("mission_deleted", False)
+
+
+def test_prune_hard_deletes_deleted_mission_after_records_age():
+    owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
+    old = make_mission(owner, members=[a])
+    fresh = make_mission(owner, members=[b])
+    for mission, user in ((old, a), (fresh, b)):
+        end_mission(mission)
+        ack(user, mission)
+    MissionDeparture.objects.filter(mission=old).update(at=timezone.now() - timedelta(days=31))
+    call_command("prune_deleted_rows")
+    assert not Mission.objects.filter(pk=old.pk).exists()
+    assert Mission.objects.filter(pk=fresh.pk).exists()

@@ -5,7 +5,8 @@ from django.utils import timezone
 
 from core.site_settings import get_site_settings
 from missions import deleted_rows
-from missions.models import MissionDeparture
+from missions.lifecycle import ENDED_DAYS
+from missions.models import Mission, MissionDeparture
 
 DEPARTURE_RETENTION_DAYS = 180
 
@@ -22,3 +23,10 @@ class Command(BaseCommand):
         cutoff = timezone.now() - timedelta(days=DEPARTURE_RETENTION_DAYS)
         ended, _ = MissionDeparture.objects.filter(at__lt=cutoff).delete()
         self.stdout.write(f"Pruned {ended} ended memberships.")
+        recent = timezone.now() - timedelta(days=ENDED_DAYS)
+        gone = Mission.objects.filter(deleted_at__isnull=False, members__isnull=True).exclude(
+            departures__at__gte=recent
+        )
+        for mission in gone:
+            mission.delete()
+        self.stdout.write(f"Pruned {len(gone)} deleted missions.")
