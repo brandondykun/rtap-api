@@ -7,7 +7,7 @@ from accounts.lifecycle import purge
 from missions.events import ACTIONS, SUBJECTS
 from missions.models import Mission, MissionEvent, MissionInvite, MissionMember
 
-from .conftest import client_for, make_mission, make_user, upload
+from .conftest import client_for, leave, make_mission, make_user, upload
 
 pytestmark = pytest.mark.django_db
 
@@ -286,7 +286,7 @@ def test_membership_events():
     assert (cancelled.subject_id, cancelled.target_public_id) == (str(invite_id), b.public_id)
 
     mark = last_id()
-    assert ac.post(f"/api/v1/missions/{mission.id}/leave/").status_code == 204
+    assert leave(a, mission).status_code == 204
     [left] = new_events(mark)
     assert (left.subject, left.action, left.subject_id) == ("member", "left", a.public_id)
     assert (left.actor_public_id, left.target_public_id) == (a.public_id, a.public_id)
@@ -499,7 +499,7 @@ def drive_member_account_deleted(owner, member, other, mission):
 
 
 def drive_member_left(owner, member, other, mission):
-    assert client_for(member).post(f"/api/v1/missions/{mission.id}/leave/").status_code == 204
+    assert leave(member, mission).status_code == 204
     return member.public_id
 
 

@@ -158,6 +158,9 @@ class MissionMember(models.Model):
     state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
     departure_reason = models.CharField(max_length=16, choices=Reason, blank=True)
     departed_at = models.DateTimeField(null=True, blank=True)
+    # Names this departure; its copy's id derives from it. Set when the row turns departing,
+    # cleared on rejoin. Synced, so every phone of the account builds the same copy.
+    departure_token = models.UUIDField(null=True, blank=True)
     # Copied from the user and the mission so devices can sync who is on a team.
     public_id = models.CharField(max_length=9, blank=True)
     callsign = models.CharField(max_length=16, blank=True)
@@ -252,6 +255,12 @@ class MissionDeparture(models.Model):
     )
     reason = models.CharField(max_length=16, choices=Reason)
     at = models.DateTimeField(default=timezone.now)
+    token = models.UUIDField(
+        default=uuid.uuid4, help_text="Names this departure (fresh each time)."
+    )
+    keep_copy = models.BooleanField(
+        default=True, help_text="For a leave: whether the user chose to keep a copy."
+    )
 
     class Meta:
         db_table = "mission_departures"

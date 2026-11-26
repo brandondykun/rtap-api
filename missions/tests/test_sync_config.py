@@ -28,6 +28,7 @@ def test_stream_syncs_members_without_user_id():
         "is_owner",
         "state",
         "departure_reason",
+        "CAST(departure_token AS TEXT) AS departure_token",
         "joined_at",
     ):
         assert column in columns

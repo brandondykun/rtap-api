@@ -101,8 +101,21 @@ class RemoveMemberSerializer(serializers.Serializer):
     )
 
 
+class LeaveSerializer(serializers.Serializer):
+    token = serializers.UUIDField(
+        help_text="The phone's id for this departure. The departure copy's id derives from it."
+    )
+    keep_copy = serializers.BooleanField(
+        help_text="Whether the user chose to keep a copy; the account's other phones follow it."
+    )
+
+
 class DepartureSerializer(serializers.Serializer):
     mission_id = serializers.UUIDField()
+    token = serializers.UUIDField(help_text="Names this departure; the copy's id derives from it.")
+    keep_copy = serializers.BooleanField(
+        help_text="Always true unless the user left and chose not to keep a copy."
+    )
     mission_name = serializers.CharField()
     reason = serializers.ChoiceField(choices=MissionDeparture.Reason.choices)
     departed_at = serializers.DateTimeField()

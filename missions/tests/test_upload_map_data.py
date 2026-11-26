@@ -79,7 +79,11 @@ def op(kind, table, row_id, data=None):
 def refused(res, code, index=0, **extra):
     assert res.status_code == 422, res.json()
     assert res.json()["code"] == code
-    assert res.json()["data"] == {"index": index, **extra}
+    data = dict(res.json()["data"])
+    if code == "mission_departing":
+        assert uuid.UUID(data.pop("token"))
+        assert isinstance(data.pop("keep_copy"), bool)
+    assert data == {"index": index, **extra}
 
 
 def test_member_creates_edits_deletes_item():

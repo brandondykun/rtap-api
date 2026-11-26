@@ -6,6 +6,7 @@ keeps syncing to them (read-only) until their device has copied it and acknowled
 Every change here is logged (`missions.events`) in the same transaction.
 """
 
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
@@ -29,13 +30,20 @@ def _lock(mission_id) -> Mission | None:
     return Mission.objects.select_for_update().filter(pk=mission_id).first()
 
 
-def record_departure(mission: Mission, user, reason: str) -> None:
+def record_departure(
+    mission: Mission, user, reason: str, *, token=None, keep_copy: bool = True
+) -> uuid.UUID:
     """Remember that the user's membership ended (upsert), so their other phones still copy the
-    mission and show a notice after the member row is gone. Call inside the membership change's
-    transaction."""
+    mission and show a notice after the member row is gone. Each departure gets a token (the
+    phone's for a leave, else a new one), which is returned. Call inside the membership
+    change's transaction."""
+    token = token or uuid.uuid4()
     MissionDeparture.objects.update_or_create(
-        mission=mission, user=user, defaults={"reason": reason, "at": timezone.now()}
+        mission=mission,
+        user=user,
+        defaults={"reason": reason, "at": timezone.now(), "token": token, "keep_copy": keep_copy},
     )
+    return token
 
 
 def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None) -> None:
@@ -69,12 +77,13 @@ def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None)
         locked.invites.all().delete()
         locked.join_requests.all().delete()
         for member in others.filter(state=MissionMember.State.ACTIVE).select_related("user"):
-            record_departure(locked, member.user, MissionDeparture.Reason.MISSION_DELETED)
-        others.filter(state=MissionMember.State.ACTIVE).update(
-            state=MissionMember.State.DEPARTING,
-            departure_reason=MissionMember.Reason.MISSION_DELETED,
-            departed_at=timezone.now(),
-        )
+            token = record_departure(locked, member.user, MissionDeparture.Reason.MISSION_DELETED)
+            MissionMember.objects.filter(pk=member.pk).update(
+                state=MissionMember.State.DEPARTING,
+                departure_reason=MissionMember.Reason.MISSION_DELETED,
+                departed_at=timezone.now(),
+                departure_token=token,
+            )
         locked.members.filter(user_id=locked.owner_id).delete()
 
 
@@ -91,7 +100,7 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor
             member.user,
             events.FORCE_REMOVED if force else events.REMOVED,
         )
-        record_departure(
+        token = record_departure(
             locked,
             member.user,
             MissionDeparture.Reason.FORCE_REMOVED if force else MissionDeparture.Reason.REMOVED,
@@ -102,11 +111,13 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor
         member.state = MissionMember.State.DEPARTING
         member.departure_reason = MissionMember.Reason.REMOVED
         member.departed_at = timezone.now()
-        member.save(update_fields=["state", "departure_reason", "departed_at"])
+        member.departure_token = token
+        member.save(update_fields=["state", "departure_reason", "departed_at", "departure_token"])
 
 
-def leave_mission(mission: Mission, user) -> bool:
-    """An active non-owner member leaves (the row goes at once). False if they weren't one."""
+def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
+    """An active non-owner member leaves (the row goes at once), with the phone's departure
+    `token` and whether they kept a copy. False if they weren't a member."""
     with transaction.atomic():
         locked = _lock(mission.pk)
         if locked is None:
@@ -116,7 +127,9 @@ def leave_mission(mission: Mission, user) -> bool:
         ).delete()
         if deleted:
             events.record_member(locked, user, user, events.LEFT)
-            record_departure(locked, user, MissionDeparture.Reason.LEFT)
+            record_departure(
+                locked, user, MissionDeparture.Reason.LEFT, token=token, keep_copy=keep_copy
+            )
         return bool(deleted)
 
 

@@ -118,14 +118,17 @@ def forbidden(index: int, detail: str = "You can't make this change.") -> ApiErr
     return _refuse("forbidden_operation", index, detail)
 
 
-def departing(index: int, reason: str) -> ApiError:
+def departing(index: int, reason: str, token, keep_copy: bool) -> ApiError:
     """`data.reason` says why, so a phone doesn't keep a copy of a mission it was force
-    removed from."""
+    removed from; `data.token` names the departure (the copy's id derives from it) and
+    `data.keep_copy` is the user's choice on a leave."""
     return _refuse(
         "mission_departing",
         index,
         "You are no longer a member of this mission. Copy it, then acknowledge the departure.",
         reason=reason,
+        token=str(token),
+        keep_copy=keep_copy,
     )
 
 
@@ -133,31 +136,32 @@ def lock_mission(mission_id) -> Mission | None:
     return Mission.objects.select_for_update().filter(pk=mission_id).first()
 
 
-def departure_reason(user: User, mission: Mission) -> str | None:
-    """Why the user is departing the mission, or None: a departing member row's reason, or an
-    ended membership's (`MissionDeparture`) with no member row (another phone of the same
-    account may not have copied the mission yet)."""
+def departure_info(user: User, mission: Mission) -> tuple[str, uuid.UUID, bool] | None:
+    """How the user is departing the mission, or None: (reason, token, keep_copy) from a
+    departing member row, or from an ended membership (`MissionDeparture`) with no member row
+    (another phone of the same account may not have copied the mission yet)."""
     member = MissionMember.objects.filter(mission=mission, user=user).first()
     if member is not None:
-        if member.state == MissionMember.State.DEPARTING:
-            return member.departure_reason or MissionMember.Reason.REMOVED
+        if member.state != MissionMember.State.DEPARTING:
+            return None
+        ended = MissionDeparture.objects.filter(mission=mission, user=user).first()
+        token = member.departure_token or (ended.token if ended else uuid.uuid4())
+        return (member.departure_reason or MissionMember.Reason.REMOVED, token, True)
+    ended = MissionDeparture.objects.filter(mission=mission, user=user).first()
+    if ended is None:
         return None
-    return (
-        MissionDeparture.objects.filter(mission=mission, user=user)
-        .values_list("reason", flat=True)
-        .first()
-    )
+    return (ended.reason, ended.token, ended.keep_copy)
 
 
 def is_departing(user: User, mission: Mission) -> bool:
-    return departure_reason(user, mission) is not None
+    return departure_info(user, mission) is not None
 
 
 def refuse_if_departing(ctx: Context, index: int, mission: Mission) -> None:
-    """Raises `mission_departing` (with its reason) when the user is departing the mission."""
-    reason = departure_reason(ctx.user, mission)
-    if reason is not None:
-        raise departing(index, reason)
+    """Raises `mission_departing` (reason, token, keep_copy) when the user is departing."""
+    info = departure_info(ctx.user, mission)
+    if info is not None:
+        raise departing(index, *info)
 
 
 def is_active_member(user: User, mission: Mission) -> bool:

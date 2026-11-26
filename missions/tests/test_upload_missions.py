@@ -227,7 +227,9 @@ def test_departing_member_upload():
         res = upload(client, [op])
         assert res.status_code == 422
         assert res.json()["code"] == "mission_departing"
-        assert res.json()["data"] == {"index": 0, "reason": "removed"}
+        data = res.json()["data"]
+        assert (data["index"], data["reason"], data["keep_copy"]) == (0, "removed", True)
+        assert uuid.UUID(data["token"])
     assert RefusedUpload.objects.filter(code="mission_departing").count() == 4
     assert MapItem.objects.filter(pk=item.pk).exists()
 

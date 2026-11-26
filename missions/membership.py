@@ -15,7 +15,10 @@ def join_mission(mission: Mission, user, *, actor) -> bool:
         membership.state = MissionMember.State.ACTIVE
         membership.departure_reason = ""
         membership.departed_at = None
-        membership.save(update_fields=["state", "departure_reason", "departed_at"])
+        membership.departure_token = None
+        membership.save(
+            update_fields=["state", "departure_reason", "departed_at", "departure_token"]
+        )
         joined = True
     MissionDeparture.objects.filter(mission=mission, user=user).delete()
     for invite in mission.invites.filter(invited_user=user).select_related("invited_user"):

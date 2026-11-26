@@ -42,6 +42,8 @@ class MyDeparturesView(APIView):
         data = [
             {
                 "mission_id": row.mission_id,
+                "token": row.departure_token,
+                "keep_copy": True,
                 "mission_name": row.mission.name,
                 "reason": row.departure_reason,
                 "departed_at": row.departed_at,
@@ -60,6 +62,8 @@ class MyDeparturesView(APIView):
         data += [
             {
                 "mission_id": row.mission_id,
+                "token": row.token,
+                "keep_copy": row.keep_copy,
                 "mission_name": row.mission.name,
                 "reason": row.reason,
                 "departed_at": row.at,

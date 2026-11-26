@@ -1,4 +1,5 @@
 import time
+import uuid
 from datetime import UTC, datetime
 
 from django.utils import timezone
@@ -52,3 +53,12 @@ def make_mission(owner, *, members=(), name="Op"):
 
 def upload(client, operations):
     return client.post("/api/v1/sync/upload/", {"operations": operations}, format="json")
+
+
+def leave(user, mission, *, keep_copy=True, token=None):
+    """POST the leave with the phone's departure token and copy choice."""
+    return client_for(user).post(
+        f"/api/v1/missions/{mission.id}/leave/",
+        {"token": str(token or uuid.uuid4()), "keep_copy": keep_copy},
+        format="json",
+    )

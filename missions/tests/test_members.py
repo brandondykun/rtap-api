@@ -2,7 +2,7 @@ import pytest
 
 from missions.models import MissionMember
 
-from .conftest import client_for, make_mission, make_user
+from .conftest import client_for, leave, make_mission, make_user
 
 pytestmark = pytest.mark.django_db
 
@@ -40,7 +40,7 @@ def test_non_member_gets_404():
 def test_member_leaves():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner, members=[a])
-    response = client_for(a).post(f"/api/v1/missions/{mission.id}/leave/")
+    response = leave(a, mission)
     assert response.status_code == 204
     assert not MissionMember.objects.filter(mission=mission, user=a).exists()
     mission.refresh_from_db()
@@ -50,7 +50,7 @@ def test_member_leaves():
 def test_owner_cannot_leave():
     owner = make_user("o@x.com")
     mission = make_mission(owner)
-    response = client_for(owner).post(f"/api/v1/missions/{mission.id}/leave/")
+    response = leave(owner, mission)
     assert response.status_code == 400
     assert response.json()["code"] == "owner_cannot_leave"
     assert MissionMember.objects.filter(mission=mission, user=owner).exists()
