@@ -1,0 +1,44 @@
+from pathlib import Path
+
+import yaml
+
+CONFIG = Path(__file__).resolve().parents[2] / "powersync" / "sync-config.yaml"
+
+
+def _queries():
+    config = yaml.safe_load(CONFIG.read_text())
+    return config["streams"]["my_missions"]["queries"]
+
+
+def _one(fragment):
+    found = [q for q in _queries() if fragment in q]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_stream_syncs_members_without_user_id():
+    query = _one("mission_members AS synced_mission_members")
+    columns = query.split(" FROM ")[0]
+    assert "user_id" not in columns
+    for column in (
+        "CAST(id AS TEXT) AS id",
+        "mission_id",
+        "public_id",
+        "callsign",
+        "is_owner",
+        "state",
+        "departure_reason",
+        "joined_at",
+    ):
+        assert column in columns
+    where = query.split(" WHERE ")[1]
+    assert "mission_id IN mine" in where
+    # Others' departing rows are filtered; the user's own row is sent in any state.
+    assert "state = 'active'" in where
+    assert "user_id = auth.user_id()" in where
+
+
+def test_stream_syncs_the_switch_and_owner_on_missions():
+    columns = _one("FROM missions AS synced_missions").split(" FROM ")[0]
+    assert "members_can_invite" in columns
+    assert "owner_public_id" in columns
