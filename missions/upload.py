@@ -25,6 +25,7 @@ from .models import (
     MapItemOverlay,
     MapItemOverlayAlias,
     Mission,
+    MissionDeparture,
     MissionMember,
     Overlay,
     RefusedUpload,
@@ -113,9 +114,15 @@ def lock_mission(mission_id) -> Mission | None:
 
 
 def is_departing(user: User, mission: Mission) -> bool:
-    return MissionMember.objects.filter(
-        mission=mission, user=user, state=MissionMember.State.DEPARTING
-    ).exists()
+    """A departing member row, or an ended membership (`MissionDeparture`) with no member row:
+    another phone of the same account may not have copied the mission yet."""
+    members = MissionMember.objects.filter(mission=mission, user=user)
+    if members.filter(state=MissionMember.State.DEPARTING).exists():
+        return True
+    return (
+        not members.exists()
+        and MissionDeparture.objects.filter(mission=mission, user=user).exists()
+    )
 
 
 def is_active_member(user: User, mission: Mission) -> bool:

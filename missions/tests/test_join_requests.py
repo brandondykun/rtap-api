@@ -326,7 +326,7 @@ def test_departing_user_can_request_and_is_reactivated():
     from missions.lifecycle import remove_member
 
     remove_member(mission, MissionMember.objects.get(mission=mission, user=a), force=False)
-    MissionDeparture.objects.create(mission=mission, user=a, reason="removed")
+    assert MissionDeparture.objects.get(mission=mission, user=a).reason == "removed"
     assert request_join(a, mission).status_code == 201
     join_request = MissionJoinRequest.objects.get(mission=mission, user=a)
     assert answer(owner, mission, join_request, "approve").status_code == 200

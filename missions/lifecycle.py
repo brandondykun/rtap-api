@@ -10,11 +10,20 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import events
-from .models import Mission, MissionMember
+from .models import Mission, MissionDeparture, MissionMember
 
 
 def _lock(mission_id) -> Mission | None:
     return Mission.objects.select_for_update().filter(pk=mission_id).first()
+
+
+def record_departure(mission: Mission, user, reason: str) -> None:
+    """Remember that the user's membership ended (upsert), so their other phones still copy the
+    mission and show a notice after the member row is gone. Call inside the membership change's
+    transaction."""
+    MissionDeparture.objects.update_or_create(
+        mission=mission, user=user, defaults={"reason": reason, "at": timezone.now()}
+    )
 
 
 def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None) -> None:
@@ -47,6 +56,8 @@ def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None)
         locked.save(update_fields=["deleted_at"])
         locked.invites.all().delete()
         locked.join_requests.all().delete()
+        for member in others.filter(state=MissionMember.State.ACTIVE).select_related("user"):
+            record_departure(locked, member.user, MissionDeparture.Reason.MISSION_DELETED)
         others.filter(state=MissionMember.State.ACTIVE).update(
             state=MissionMember.State.DEPARTING,
             departure_reason=MissionMember.Reason.MISSION_DELETED,
@@ -68,6 +79,11 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor
             member.user,
             events.FORCE_REMOVED if force else events.REMOVED,
         )
+        record_departure(
+            locked,
+            member.user,
+            MissionDeparture.Reason.FORCE_REMOVED if force else MissionDeparture.Reason.REMOVED,
+        )
         if force:
             member.delete()
             return
@@ -88,6 +104,7 @@ def leave_mission(mission: Mission, user) -> bool:
         ).delete()
         if deleted:
             events.record_member(locked, user, user, events.LEFT)
+            record_departure(locked, user, MissionDeparture.Reason.LEFT)
         return bool(deleted)
 
 

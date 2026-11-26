@@ -125,4 +125,5 @@ def test_sharing_flow():
     assert [d["mission_id"] for d in res.json()] == [str(mission_id)]
     assert res.json()[0]["reason"] == "removed"
     assert b_client.post(f"/api/v1/departures/{mission_id}/ack/").status_code == 204
-    assert b_client.get("/api/v1/departures/").json() == []
+    (ended,) = b_client.get("/api/v1/departures/").json()
+    assert ended["pending"] is False

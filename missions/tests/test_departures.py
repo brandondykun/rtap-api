@@ -1,13 +1,15 @@
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.core.management import call_command
 from django.utils import timezone
 
 from accounts.lifecycle import purge
 from missions.lifecycle import end_mission
-from missions.models import MapItem, Mission, MissionInvite, MissionMember
+from missions.models import MapItem, Mission, MissionDeparture, MissionInvite, MissionMember
 
-from .conftest import client_for, make_mission, make_user
+from .conftest import client_for, make_mission, make_user, upload
 
 pytestmark = pytest.mark.django_db
 
@@ -23,6 +25,11 @@ def add_item(mission, created_by):
         created_at=1,
         updated_at=1,
     )
+
+
+def upload_item(user, mission):
+    op = {"op": "PATCH", "type": "missions", "id": str(mission.id), "data": {"name": "New"}}
+    return upload(client_for(user), [op])
 
 
 def ack(user, mission):
@@ -215,3 +222,101 @@ def test_owner_purge_logs_only_the_mission_deletion():
     assert [(e.subject, e.action) for e in MissionEvent.objects.filter(mission=mission)] == [
         ("mission", "deleted")
     ]
+
+
+def departures(user):
+    return client_for(user).get("/api/v1/departures/").json()
+
+
+def test_leave_records_departure():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    assert client_for(a).post(f"/api/v1/missions/{mission.id}/leave/").status_code == 204
+    assert MissionDeparture.objects.get(mission=mission, user=a).reason == "left"
+
+
+def test_force_remove_records_departure():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    url = f"/api/v1/missions/{mission.id}/members/{a.public_id}/remove/"
+    assert client_for(owner).post(url, {"force": True}, format="json").status_code == 204
+    assert MissionDeparture.objects.get(mission=mission, user=a).reason == "force_removed"
+
+
+def test_departures_list_includes_ended_with_pending_false():
+    owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
+    c = make_user("c@x.com")
+    mission = make_mission(owner, members=[a, b, c])  # c keeps the mission alive after b's ack
+    client_for(a).post(f"/api/v1/missions/{mission.id}/leave/")
+    end_mission(mission)
+    (left,) = departures(a)
+    assert (left["mission_id"], left["reason"], left["pending"]) == (str(mission.id), "left", False)
+    assert left["mission_name"] == "Op"
+    (deleted,) = departures(b)
+    assert (deleted["reason"], deleted["pending"]) == ("mission_deleted", True)
+    assert ack(b, mission).status_code == 204
+    (deleted,) = departures(b)
+    assert (deleted["reason"], deleted["pending"]) == ("mission_deleted", False)
+    MissionDeparture.objects.filter(user=a).update(at=timezone.now() - timedelta(days=31))
+    assert departures(a) == []
+
+
+def test_removed_member_is_listed_once():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    url = f"/api/v1/missions/{mission.id}/members/{a.public_id}/remove/"
+    client_for(owner).post(url, {}, format="json")
+    (item,) = departures(a)
+    assert (item["reason"], item["pending"]) == ("removed", True)
+
+
+def test_upload_after_ack_answers_mission_departing():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    url = f"/api/v1/missions/{mission.id}/members/{a.public_id}/remove/"
+    client_for(owner).post(url, {}, format="json")
+    assert ack(a, mission).status_code == 204
+    assert not MissionMember.objects.filter(mission=mission, user=a).exists()
+    assert upload_item(a, mission).json()["code"] == "mission_departing"
+
+
+def test_upload_after_leave_answers_mission_departing():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    client_for(a).post(f"/api/v1/missions/{mission.id}/leave/")
+    response = upload_item(a, mission)
+    assert response.status_code == 422
+    assert response.json()["code"] == "mission_departing"
+
+
+def test_unrelated_mission_still_forbidden():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner)
+    response = upload_item(a, mission)
+    assert response.json()["code"] == "forbidden_operation"
+
+
+def test_rejoin_clears_the_departure_record():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    client_for(a).post(f"/api/v1/missions/{mission.id}/leave/")
+    assert MissionDeparture.objects.filter(mission=mission, user=a).exists()
+    invite = client_for(owner).post(
+        f"/api/v1/missions/{mission.id}/invites/", {"public_id": a.public_id}, format="json"
+    )
+    assert invite.status_code == 201, invite.content
+    accept = client_for(a).post(f"/api/v1/invites/{invite.json()['id']}/accept/")
+    assert accept.status_code in (200, 204), accept.content
+    assert not MissionDeparture.objects.filter(mission=mission, user=a).exists()
+    assert departures(a) == []
+
+
+def test_prune_drops_old_records():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    client_for(a).post(f"/api/v1/missions/{mission.id}/leave/")
+    call_command("prune_deleted_rows")
+    assert MissionDeparture.objects.count() == 1
+    MissionDeparture.objects.update(at=timezone.now() - timedelta(days=181))
+    call_command("prune_deleted_rows")
+    assert MissionDeparture.objects.count() == 0

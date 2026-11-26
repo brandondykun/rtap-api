@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from accounts.serializers import PublicUserSerializer
 
-from .models import MissionEvent, MissionInvite, MissionJoinRequest, MissionMember
+from .models import MissionDeparture, MissionEvent, MissionInvite, MissionJoinRequest, MissionMember
 
 
 class InviteCreateSerializer(serializers.Serializer):
@@ -104,8 +104,12 @@ class RemoveMemberSerializer(serializers.Serializer):
 class DepartureSerializer(serializers.Serializer):
     mission_id = serializers.UUIDField()
     mission_name = serializers.CharField()
-    reason = serializers.ChoiceField(choices=MissionMember.Reason.choices)
+    reason = serializers.ChoiceField(choices=MissionDeparture.Reason.choices)
     departed_at = serializers.DateTimeField()
+    pending = serializers.BooleanField(
+        help_text="True while the mission still syncs to the device (copy it, then acknowledge)."
+        " False for an ended membership: copy the mission if it isn't on this phone yet."
+    )
 
 
 class EventSerializer(serializers.ModelSerializer):

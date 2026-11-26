@@ -81,7 +81,8 @@ def test_force_remove():
     mission = make_mission(owner, members=[a])
     assert remove(client_for(owner), mission, a.public_id, force=True).status_code == 204
     assert not MissionMember.objects.filter(mission=mission, user=a).exists()
-    assert client_for(a).get("/api/v1/departures/").json() == []
+    (item,) = client_for(a).get("/api/v1/departures/").json()
+    assert (item["reason"], item["pending"]) == ("force_removed", False)
 
 
 def test_only_owner_removes():
