@@ -292,6 +292,33 @@ def test_upload_after_leave_answers_mission_departing():
     assert response.json()["code"] == "mission_departing"
 
 
+@pytest.mark.parametrize(
+    ("how", "reason"),
+    [("remove", "removed"), ("ack", "removed"), ("leave", "left"), ("force", "force_removed")],
+)
+def test_mission_departing_says_why(how, reason):
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    remove = f"/api/v1/missions/{mission.id}/members/{a.public_id}/remove/"
+    if how == "leave":
+        client_for(a).post(f"/api/v1/missions/{mission.id}/leave/")
+    else:
+        client_for(owner).post(remove, {"force": how == "force"}, format="json")
+    if how == "ack":
+        assert ack(a, mission).status_code == 204
+    body = upload_item(a, mission).json()
+    assert body["code"] == "mission_departing"
+    assert body["data"] == {"index": 0, "reason": reason}
+
+
+def test_mission_departing_after_delete_says_mission_deleted():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_mission(owner, members=[a])
+    end_mission(mission)
+    body = upload_item(a, mission).json()
+    assert body["data"] == {"index": 0, "reason": "mission_deleted"}
+
+
 def test_unrelated_mission_still_forbidden():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner)

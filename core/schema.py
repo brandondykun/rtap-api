@@ -69,6 +69,14 @@ class ErrorDataSerializer(serializers.Serializer):
         required=False,
         help_text="With a refused upload (422): the position of the refused operation, when known.",
     )
+    reason = serializers.ChoiceField(
+        choices=["removed", "mission_deleted", "left", "force_removed"],
+        required=False,
+        help_text=(
+            "With mission_departing: why the user is departing. With force_removed the device"
+            " keeps no copy."
+        ),
+    )
 
 
 @extend_schema_serializer(component_name="Error")
