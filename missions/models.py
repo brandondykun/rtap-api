@@ -1,3 +1,4 @@
+import secrets
 import uuid
 
 from django.conf import settings
@@ -10,6 +11,10 @@ from django.utils import timezone
 # (per-field last-write times for conflict resolution) and left out of sync rules.
 
 
+def new_join_code() -> str:
+    return secrets.token_urlsafe(16)
+
+
 class Mission(models.Model):
     id = models.UUIDField(primary_key=True)
     name = models.CharField(max_length=256)
@@ -19,6 +24,9 @@ class Mission(models.Model):
         on_delete=models.SET_NULL,
         related_name="owned_missions",
     )
+    owner_public_id = models.CharField(max_length=9, blank=True)
+    members_can_invite = models.BooleanField(default=False)
+    join_code = models.CharField(max_length=32, unique=True, default=new_join_code)
     deleted_at = models.DateTimeField(null=True, blank=True)
     created_by = models.CharField(max_length=9)
     created_at = models.BigIntegerField()
@@ -30,6 +38,13 @@ class Mission(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.owner_public_id and self.owner_id is not None:
+            self.owner_public_id = self.owner.public_id
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "owner_public_id"}
+        super().save(*args, **kwargs)
 
 
 class MapItem(models.Model):
@@ -143,6 +158,10 @@ class MissionMember(models.Model):
     state = models.CharField(max_length=16, choices=State, default=State.ACTIVE)
     departure_reason = models.CharField(max_length=16, choices=Reason, blank=True)
     departed_at = models.DateTimeField(null=True, blank=True)
+    # Copied from the user and the mission so devices can sync who is on a team.
+    public_id = models.CharField(max_length=9, blank=True)
+    callsign = models.CharField(max_length=16, blank=True)
+    is_owner = models.BooleanField(default=False)
 
     class Meta:
         db_table = "mission_members"
@@ -152,6 +171,19 @@ class MissionMember(models.Model):
 
     def __str__(self):
         return f"{self.user_id} in {self.mission_id}"
+
+    def save(self, *args, **kwargs):
+        self.public_id = self.user.public_id
+        self.callsign = self.user.preferred_callsign
+        self.is_owner = self.mission.owner_id is not None and self.mission.owner_id == self.user_id
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = {
+                *kwargs["update_fields"],
+                "public_id",
+                "callsign",
+                "is_owner",
+            }
+        super().save(*args, **kwargs)
 
 
 class MissionInvite(models.Model):
@@ -175,6 +207,60 @@ class MissionInvite(models.Model):
 
     def __str__(self):
         return f"{self.invited_user_id} to {self.mission_id}"
+
+
+class MissionJoinRequest(models.Model):
+    class State(models.TextChoices):
+        PENDING = "pending"
+        DECLINED = "declined"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="join_requests")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mission_join_requests"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    state = models.CharField(max_length=16, choices=State, default=State.PENDING)
+    answered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    answered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "mission_join_requests"
+        constraints = [
+            models.UniqueConstraint(fields=["mission", "user"], name="unique_mission_join_request")
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} requests {self.mission_id}"
+
+
+class MissionDeparture(models.Model):
+    """A membership that ended; kept so the user's phones can keep a copy and show a notice."""
+
+    class Reason(models.TextChoices):
+        REMOVED = "removed"
+        MISSION_DELETED = "mission_deleted"
+        LEFT = "left"
+        FORCE_REMOVED = "force_removed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="departures")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mission_departures"
+    )
+    reason = models.CharField(max_length=16, choices=Reason)
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "mission_departures"
+        constraints = [
+            models.UniqueConstraint(fields=["mission", "user"], name="unique_mission_departure")
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} left {self.mission_id}"
 
 
 class RefusedUpload(models.Model):

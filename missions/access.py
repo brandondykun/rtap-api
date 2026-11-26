@@ -1,7 +1,7 @@
 from accounts.models import User
 from core.exceptions import ApiError
 
-from .models import Mission, MissionMember
+from .models import Mission, MissionJoinRequest, MissionMember
 
 
 def _not_found() -> ApiError:
@@ -33,7 +33,10 @@ def is_owner(user: User, mission: Mission) -> bool:
 
 
 def seats_used(mission: Mission) -> int:
-    """Active members plus pending invites (departing members don't count)."""
+    """Active members plus pending invites and pending join requests (departing members and
+    declined requests don't count)."""
     return (
-        mission.members.filter(state=MissionMember.State.ACTIVE).count() + mission.invites.count()
+        mission.members.filter(state=MissionMember.State.ACTIVE).count()
+        + mission.invites.count()
+        + mission.join_requests.filter(state=MissionJoinRequest.State.PENDING).count()
     )

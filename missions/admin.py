@@ -26,8 +26,10 @@ from .models import (
     MapItemOverlay,
     MapItemOverlayAlias,
     Mission,
+    MissionDeparture,
     MissionEvent,
     MissionInvite,
+    MissionJoinRequest,
     MissionMember,
     Overlay,
     RefusedUpload,
@@ -165,6 +167,14 @@ class InviteInline(ReadOnlyInline):
     ordering = ("created_at",)
 
 
+class JoinRequestInline(ReadOnlyInline):
+    model = MissionJoinRequest
+    verbose_name_plural = "Join requests"
+    fields = ("user", "state", "created_at")
+    readonly_fields = fields
+    ordering = ("created_at",)
+
+
 class ItemInline(ReadOnlyInline):
     model = MapItem
     verbose_name_plural = "Map items"
@@ -191,7 +201,7 @@ class MissionAdmin(ReadOnlyAdmin):
     list_filter = (MissionStateFilter,)
     ordering = ("-created_at",)
     list_select_related = ("owner",)
-    inlines = (MemberInline, DepartureInline, InviteInline, ItemInline)
+    inlines = (MemberInline, DepartureInline, InviteInline, JoinRequestInline, ItemInline)
     fields = (
         "id",
         "name",
@@ -285,6 +295,22 @@ class MissionInviteAdmin(ReadOnlyAdmin):
     search_fields = ("invited_user__email", "invited_user__public_id", "mission__name")
     ordering = ("-created_at",)
     list_select_related = ("invited_user", "invited_by", "mission")
+
+
+@admin.register(MissionJoinRequest)
+class MissionJoinRequestAdmin(ReadOnlyAdmin):
+    list_display = ("user", "mission", "state", "created_at", "answered_by", "answered_at")
+    search_fields = ("user__email", "user__public_id", "mission__name")
+    ordering = ("-created_at",)
+    list_select_related = ("user", "mission", "answered_by")
+
+
+@admin.register(MissionDeparture)
+class MissionDepartureAdmin(ReadOnlyAdmin):
+    list_display = ("user", "mission", "reason", "at")
+    search_fields = ("user__email", "user__public_id", "mission__name")
+    ordering = ("-at",)
+    list_select_related = ("user", "mission")
 
 
 @admin.register(MapItem)

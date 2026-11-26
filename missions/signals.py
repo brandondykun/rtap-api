@@ -3,7 +3,7 @@ from contextvars import ContextVar
 from types import MappingProxyType
 
 from django.db.models import Q
-from django.db.models.signals import post_delete, pre_delete
+from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
 from accounts.models import User
@@ -18,6 +18,16 @@ def end_owned_missions(sender, instance, **kwargs):
     """Deleting an account is the owner deleting their missions."""
     for mission in Mission.objects.filter(owner=instance, deleted_at__isnull=True):
         end_mission(mission, instance.public_id)
+
+
+@receiver(post_save, sender=User, dispatch_uid="missions_sync_member_callsign")
+def sync_member_callsign(sender, instance, created, **kwargs):
+    """Member rows carry the user's callsign for sync; keep them current."""
+    if created:
+        return
+    MissionMember.objects.filter(user=instance).exclude(
+        callsign=instance.preferred_callsign
+    ).update(callsign=instance.preferred_callsign)
 
 
 @receiver(pre_delete, sender=User, dispatch_uid="missions_log_account_deleted")
