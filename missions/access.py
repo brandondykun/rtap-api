@@ -22,6 +22,16 @@ def visible_mission_or_404(user: User, mission_id) -> Mission:
         raise _not_found() from None
 
 
+def lock_live_mission_or_404(mission_id) -> Mission:
+    """Lock the mission row (inside a transaction); a deleted or missing mission is a 404."""
+    mission = (
+        Mission.objects.select_for_update().filter(pk=mission_id, deleted_at__isnull=True).first()
+    )
+    if mission is None:
+        raise _not_found()
+    return mission
+
+
 def active_membership(user: User, mission: Mission) -> MissionMember | None:
     return MissionMember.objects.filter(
         mission=mission, user=user, state=MissionMember.State.ACTIVE

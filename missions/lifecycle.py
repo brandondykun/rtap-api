@@ -21,8 +21,9 @@ def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None)
     """Delete a mission for its owner (`actor`, default the owner; a User or a public ID).
 
     With no member rows besides the owner's (active or departing) it is hard deleted. Otherwise
-    it is soft deleted so the other devices can finish copying it: pending invites go, active
-    members become departing, departing members keep their reason, and the owner's row goes.
+    it is soft deleted so the other devices can finish copying it: pending invites and join
+    requests go, active members become departing, departing members keep their reason, and the
+    owner's row goes.
     Logs the mission's `deleted` event (a hard delete takes it with the rest of the log).
     """
     with transaction.atomic():
@@ -45,6 +46,7 @@ def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None)
         locked.deleted_at = timezone.now()
         locked.save(update_fields=["deleted_at"])
         locked.invites.all().delete()
+        locked.join_requests.all().delete()
         others.filter(state=MissionMember.State.ACTIVE).update(
             state=MissionMember.State.DEPARTING,
             departure_reason=MissionMember.Reason.MISSION_DELETED,

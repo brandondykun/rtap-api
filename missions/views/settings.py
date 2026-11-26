@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
-from missions.access import is_owner, visible_mission_or_404
+from missions.access import is_owner, lock_live_mission_or_404, visible_mission_or_404
 from missions.models import Mission, new_join_code
 from missions.serializers import JoinCodeSerializer, MissionSettingsSerializer
 
@@ -18,7 +18,7 @@ def _owner_mission_or_error(user, mission_id) -> Mission:
     """Lock the mission for an owner-only change: 404 when the user can't see it, 403
     `not_mission_owner` when they can but don't own it."""
     visible_mission_or_404(user, mission_id)
-    mission = Mission.objects.select_for_update().get(pk=mission_id)
+    mission = lock_live_mission_or_404(mission_id)
     if not is_owner(user, mission):
         raise ApiError("not_mission_owner", "Only the mission owner can do that.", 403)
     return mission

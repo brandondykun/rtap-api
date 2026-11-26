@@ -453,6 +453,40 @@ def drive_invite_cancelled(owner, member, other, mission):
     return str(invite_id)
 
 
+def _request_other(other, mission):
+    from missions.models import MissionJoinRequest
+
+    response = client_for(other).post(
+        "/api/v1/join-requests/", {"code": mission.join_code}, format="json"
+    )
+    assert response.status_code == 201
+    return MissionJoinRequest.objects.get(mission=mission, user=other).pk
+
+
+def drive_join_request_sent(owner, member, other, mission):
+    return str(_request_other(other, mission))
+
+
+def drive_join_request_accepted(owner, member, other, mission):
+    request_id = _request_other(other, mission)
+    url = f"/api/v1/missions/{mission.id}/join-requests/{request_id}/approve/"
+    assert client_for(owner).post(url).status_code == 200
+    return str(request_id)
+
+
+def drive_join_request_declined(owner, member, other, mission):
+    request_id = _request_other(other, mission)
+    url = f"/api/v1/missions/{mission.id}/join-requests/{request_id}/decline/"
+    assert client_for(owner).post(url).status_code == 204
+    return str(request_id)
+
+
+def drive_join_request_cancelled(owner, member, other, mission):
+    request_id = _request_other(other, mission)
+    assert client_for(other).delete(f"/api/v1/join-requests/{request_id}/").status_code == 204
+    return str(request_id)
+
+
 def drive_member_joined(owner, member, other, mission):
     drive_invite_accepted(owner, member, other, mission)
     return other.public_id
@@ -493,6 +527,7 @@ def test_constants_match_the_spec_table():
         "overlay": ("created", "updated", "deleted"),
         "map_item_overlay": ("created", "deleted"),
         "invite": ("sent", "accepted", "declined", "cancelled"),
+        "join_request": ("sent", "accepted", "declined", "cancelled"),
         "member": ("joined", "left", "removed", "force_removed", "account_deleted"),
     }
 

@@ -12,7 +12,16 @@ from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
 from core.site_settings import get_site_settings
 from missions import events
-from missions.access import can_invite, is_owner, seats_used, visible_mission_or_404
+from missions.access import (
+    can_invite,
+    is_owner,
+    seats_used,
+    visible_mission_or_404,
+)
+from missions.access import (
+    lock_live_mission_or_404 as _lock_live_mission,
+)
+from missions.membership import join_mission
 from missions.models import Mission, MissionInvite, MissionMember
 from missions.permissions import CanShare, require_callsign
 from missions.serializers import (
@@ -56,16 +65,6 @@ def _require_can_invite(user, mission) -> None:
         raise ApiError(
             "not_allowed_to_invite", "Only the owner can invite to this mission right now.", 403
         )
-
-
-def _lock_live_mission(mission_id) -> Mission:
-    """Lock the mission row; a deleted or missing mission is a 404."""
-    mission = (
-        Mission.objects.select_for_update().filter(pk=mission_id, deleted_at__isnull=True).first()
-    )
-    if mission is None:
-        raise _not_found()
-    return mission
 
 
 class MissionInvitesView(ThrottledView):
@@ -219,19 +218,9 @@ class InviteAcceptView(APIView):
         require_callsign(request.user)
         with transaction.atomic():
             invite, mission = _lock_my_invite_and_mission(request.user, invite_id)
-            membership, joined = MissionMember.objects.get_or_create(
-                mission=mission, user=request.user
-            )
-            if not joined and membership.state != MissionMember.State.ACTIVE:
-                membership.state = MissionMember.State.ACTIVE
-                membership.departure_reason = ""
-                membership.departed_at = None
-                membership.save(update_fields=["state", "departure_reason", "departed_at"])
-                joined = True
             events.record_invite(mission, request.user, invite, events.ACCEPTED)
-            if joined:
-                events.record_member(mission, request.user, request.user, events.JOINED)
             invite.delete()
+            join_mission(mission, request.user, actor=request.user)
         return Response(InviteAcceptedSerializer({"mission_id": mission.pk}).data)
 
 

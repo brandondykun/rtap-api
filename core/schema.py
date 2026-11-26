@@ -36,6 +36,8 @@ ERROR_CODES = (
     "already_member",
     "already_invited",
     "mission_full",
+    "join_code_invalid",
+    "already_requested",
     "owner_cannot_leave",
     # Sync upload
     "batch_too_large",

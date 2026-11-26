@@ -1,7 +1,7 @@
 from django.db import transaction
 from django.urls import path
 
-from .views import departures, events, invites, members, settings, sync_token, upload
+from .views import departures, events, invites, join_requests, members, settings, sync_token, upload
 
 urlpatterns = [
     path(
@@ -52,6 +52,27 @@ urlpatterns = [
         "missions/<uuid:mission_id>/join-code/reset/",
         settings.JoinCodeResetView.as_view(),
         name="mission-join-code-reset",
+    ),
+    path("join-requests/", join_requests.MyJoinRequestsView.as_view(), name="my-join-requests"),
+    path(
+        "join-requests/<uuid:request_id>/",
+        join_requests.MyJoinRequestDetailView.as_view(),
+        name="my-join-request-detail",
+    ),
+    path(
+        "missions/<uuid:mission_id>/join-requests/",
+        join_requests.MissionJoinRequestsView.as_view(),
+        name="mission-join-requests",
+    ),
+    path(
+        "missions/<uuid:mission_id>/join-requests/<uuid:request_id>/approve/",
+        join_requests.JoinRequestApproveView.as_view(),
+        name="join-request-approve",
+    ),
+    path(
+        "missions/<uuid:mission_id>/join-requests/<uuid:request_id>/decline/",
+        join_requests.JoinRequestDeclineView.as_view(),
+        name="join-request-decline",
     ),
     path(
         "missions/<uuid:mission_id>/events/",

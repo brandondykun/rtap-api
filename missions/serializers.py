@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from accounts.serializers import PublicUserSerializer
 
-from .models import MissionEvent, MissionInvite, MissionMember
+from .models import MissionEvent, MissionInvite, MissionJoinRequest, MissionMember
 
 
 class InviteCreateSerializer(serializers.Serializer):
@@ -38,6 +38,38 @@ class InviteSerializer(serializers.ModelSerializer):
             "invited_by_callsign",
             "created_at",
         ]
+        read_only_fields = fields
+
+
+class JoinRequestCreateSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128, help_text="The code in a mission's QR.")
+
+
+class JoinRequestSerializer(serializers.ModelSerializer):
+    """A request I sent, with the mission's name and size."""
+
+    mission_id = serializers.UUIDField(read_only=True)
+    mission_name = serializers.CharField(source="mission.name", read_only=True)
+    member_count = serializers.SerializerMethodField(help_text="Active members.")
+
+    class Meta:
+        model = MissionJoinRequest
+        fields = ["id", "mission_id", "mission_name", "member_count", "state", "created_at"]
+        read_only_fields = fields
+
+    def get_member_count(self, join_request) -> int:
+        return join_request.mission.members.filter(state=MissionMember.State.ACTIVE).count()
+
+
+class MissionJoinRequestSerializer(serializers.ModelSerializer):
+    """A pending request to join a mission, as its approvers see it."""
+
+    public_id = serializers.CharField(source="user.public_id", read_only=True)
+    callsign = serializers.CharField(source="user.preferred_callsign", read_only=True)
+
+    class Meta:
+        model = MissionJoinRequest
+        fields = ["id", "public_id", "callsign", "created_at"]
         read_only_fields = fields
 
 
