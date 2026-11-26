@@ -11,13 +11,16 @@ Each table has a `TableHandler` in `HANDLERS`.
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
+from subscriptions.access import active_subscription
 
 from . import deleted_rows, events
+from .access import is_owner
 from .field_times import apply_fields, create_time, edit_time
 from .lifecycle import end_mission
 from .models import (
@@ -32,6 +35,7 @@ from .models import (
     SetAsideOperation,
 )
 from .upload_serializers import (
+    EDITED_WHILE_LAPSED,
     LINKED_ROW_DELETED,
     MISSION_DELETED,
     ROW_DELETED,
@@ -87,6 +91,18 @@ class Context:
             reason=reason,
         )
         self.set_aside.append(SetAside(index=index, reason=reason))
+
+
+def set_aside_if_lapsed(ctx: Context, index: int, mission: Mission, at_ms: int) -> bool:
+    """Set aside an edit to a mission the user doesn't own when they had no active subscription
+    at the edit's time (`at_ms`, client milliseconds). True when it was set aside."""
+    if is_owner(ctx.user, mission):
+        return False
+    at = datetime.fromtimestamp(at_ms / 1000, tz=UTC)
+    if active_subscription(ctx.user, at=at) is not None:
+        return False
+    ctx.set_aside_operation(index, EDITED_WHILE_LAPSED, mission.pk)
+    return True
 
 
 def _refuse(code: str, index: int | None, detail: str) -> ApiError:
@@ -297,6 +313,8 @@ class MissionHandler(TableHandler):
                 raise forbidden(index, "Only the mission's owner can change it.")
         values = validated(index, MissionDataSerializer, data, partial=True)
         at = edit_time(values, ctx.now_ms)
+        if set_aside_if_lapsed(ctx, index, mission, at):
+            return
         name = mission.name
         written = apply_fields(mission, self._values(values), at)
         mission.save()
@@ -398,6 +416,8 @@ class ChildHandler(TableHandler):
             require_member(ctx, index, mission)
             values = validated(index, self.data_serializer, data, partial=False)
             self._check_unchanged(index, row, values)
+            if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
+                return
             self._write(ctx, mission, row, values)
             return
         claimed = _uuid(data.get("mission_id"))
@@ -415,6 +435,8 @@ class ChildHandler(TableHandler):
             return
         if mission is None or mission.deleted_at is not None:
             ctx.set_aside_operation(index, MISSION_DELETED, values["mission_id"])
+            return
+        if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
             return
         try:
             self.create(ctx, index, id, mission, values)
@@ -454,6 +476,8 @@ class ChildHandler(TableHandler):
         require_member(ctx, index, mission)
         values = validated(index, self.data_serializer, data, partial=True)
         self._check_unchanged(index, row, values)
+        if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
+            return
         self._write(ctx, mission, row, values)
 
     def delete(self, ctx, index, id, data):
@@ -467,6 +491,8 @@ class ChildHandler(TableHandler):
             return
         require_member(ctx, index, mission)
         at = delete_time(data, ctx.now_ms)
+        if set_aside_if_lapsed(ctx, index, mission, at):
+            return
         link_handler = HANDLERS[MapItemOverlayHandler.table]
         for link in self.cascaded_links(
             row

@@ -268,7 +268,12 @@ def test_set_aside_reason_is_an_enum():
 
     from missions.upload_serializers import SET_ASIDE_REASONS
 
-    assert set(SET_ASIDE_REASONS) == {"row_deleted", "mission_deleted", "linked_row_deleted"}
+    assert set(SET_ASIDE_REASONS) == {
+        "row_deleted",
+        "mission_deleted",
+        "linked_row_deleted",
+        "edited_while_lapsed",
+    }
     schemas = SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
     ref = schemas["SetAside"]["properties"]["reason"]
     target = ref["allOf"][0]["$ref"] if "allOf" in ref else ref["$ref"]

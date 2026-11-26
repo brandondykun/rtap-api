@@ -17,7 +17,9 @@ OPS = ("PUT", "PATCH", "DELETE")
 ROW_DELETED = "row_deleted"  # the row the operation edits is gone
 MISSION_DELETED = "mission_deleted"  # its mission is gone (or soft deleted: the owner's edits)
 LINKED_ROW_DELETED = "linked_row_deleted"  # a link's item or overlay is gone
-SET_ASIDE_REASONS = (ROW_DELETED, MISSION_DELETED, LINKED_ROW_DELETED)
+# an edit to someone else's mission made while the uploader had no active subscription
+EDITED_WHILE_LAPSED = "edited_while_lapsed"
+SET_ASIDE_REASONS = (ROW_DELETED, MISSION_DELETED, LINKED_ROW_DELETED, EDITED_WHILE_LAPSED)
 BIGINT_MAX = 2**63 - 1
 INT_MIN, INT_MAX = -(2**31), 2**31 - 1
 
@@ -224,7 +226,9 @@ class SetAsideSerializer(serializers.Serializer):
         choices=SET_ASIDE_REASONS,
         help_text=(
             "Why it wasn't applied: row_deleted (the row is gone), mission_deleted (its mission"
-            " is gone, or you deleted it), linked_row_deleted (a link's item or overlay is gone)."
+            " is gone, or you deleted it), linked_row_deleted (a link's item or overlay is gone),"
+            " edited_while_lapsed (a mission you don't own was edited while your subscription"
+            " had ended)."
         ),
     )
 

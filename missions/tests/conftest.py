@@ -1,4 +1,5 @@
 import time
+from datetime import UTC, datetime
 
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -20,7 +21,8 @@ def make_user(email, confirmed=True, subscribed=True, callsign=None):
         preferred_callsign=email.split("@")[0].upper() if callsign is None else callsign,
     )
     if subscribed:
-        subscribe(user)
+        # Subscribed since the epoch: edits stamped at any past time count as made while subscribed.
+        subscribe(user, starts_at=datetime.fromtimestamp(0, tz=UTC), minutes=60 * 24 * 365 * 200)
     return user
 
 
