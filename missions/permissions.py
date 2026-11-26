@@ -14,3 +14,10 @@ class CanShare(BasePermission):
             raise ApiError("sharing_disabled", "Sharing is currently unavailable.", 403)
         require_subscription(request.user)
         return True
+
+
+def require_callsign(user) -> None:
+    """Sharing shows people by callsign, so a user without one can't invite, accept, request or
+    approve."""
+    if not user.preferred_callsign:
+        raise ApiError("callsign_required", "Set a callsign so your team can see who you are", 403)

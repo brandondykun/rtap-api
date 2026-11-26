@@ -19,6 +19,8 @@ ERROR_CODES = (
     "sharing_disabled",
     "not_mission_owner",
     "subscription_required",
+    "callsign_required",
+    "not_allowed_to_invite",
     # Codes and accounts (400)
     "invalid_code",
     "code_expired",

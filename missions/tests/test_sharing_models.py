@@ -19,7 +19,7 @@ def test_member_row_carries_public_id_callsign_and_owner_flag():
     owner = make_user("a@example.com")
     owner.preferred_callsign = "BOSS"
     owner.save()
-    other = make_user("b@example.com")
+    other = make_user("b@example.com", callsign="")
     mission = make_mission(owner, members=[other])
     mine = MissionMember.objects.get(mission=mission, user=owner)
     theirs = MissionMember.objects.get(mission=mission, user=other)

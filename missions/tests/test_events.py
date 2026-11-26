@@ -5,7 +5,7 @@ import pytest
 
 from accounts.lifecycle import purge
 from missions.events import ACTIONS, SUBJECTS
-from missions.models import MissionEvent, MissionInvite, MissionMember
+from missions.models import Mission, MissionEvent, MissionInvite, MissionMember
 
 from .conftest import client_for, make_mission, make_user, upload
 
@@ -276,6 +276,7 @@ def test_membership_events():
     assert (declined.action, declined.actor_public_id) == ("declined", b.public_id)
     assert declined.target_public_id == b.public_id
 
+    Mission.objects.filter(pk=mission.pk).update(members_can_invite=True)
     invite(ac, mission, b.public_id)
     invite_id = MissionInvite.objects.get(invited_user=b).pk
     mark = last_id()

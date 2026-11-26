@@ -4,7 +4,7 @@ import pytest
 from django.utils import timezone
 
 from core.models import SiteSettings
-from missions.models import MissionInvite, MissionMember
+from missions.models import Mission, MissionInvite, MissionMember
 
 from .conftest import client_for, make_mission, make_user
 
@@ -26,6 +26,7 @@ def make_invite(mission, invited, by):
 def test_member_invites_user():
     owner, member, other = make_user("o@x.com"), make_user("m@x.com"), make_user("t@x.com")
     mission = make_mission(owner, members=[member])
+    Mission.objects.filter(pk=mission.pk).update(members_can_invite=True)
     response = invite(client_for(member), mission, f" {other.public_id.lower()} ")
     assert response.status_code == 201
     body = response.json()

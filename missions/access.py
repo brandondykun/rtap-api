@@ -40,3 +40,10 @@ def seats_used(mission: Mission) -> int:
         + mission.invites.count()
         + mission.join_requests.filter(state=MissionJoinRequest.State.PENDING).count()
     )
+
+
+def can_invite(user: User, mission: Mission) -> bool:
+    """The owner, or any active member when the mission lets members invite."""
+    if is_owner(user, mission):
+        return True
+    return mission.members_can_invite and active_membership(user, mission) is not None

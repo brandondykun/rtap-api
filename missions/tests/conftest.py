@@ -11,9 +11,13 @@ from subscriptions.tests.helpers import subscribe
 PASSWORD = "correct horse 42"
 
 
-def make_user(email, confirmed=True, subscribed=True):
+def make_user(email, confirmed=True, subscribed=True, callsign=None):
+    """A user with a callsign (default: the part of the email before the @, upper-cased)."""
     user = User.objects.create_user(
-        email, PASSWORD, email_confirmed_at=timezone.now() if confirmed else None
+        email,
+        PASSWORD,
+        email_confirmed_at=timezone.now() if confirmed else None,
+        preferred_callsign=email.split("@")[0].upper() if callsign is None else callsign,
     )
     if subscribed:
         subscribe(user)

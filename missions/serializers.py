@@ -24,11 +24,31 @@ class InviteSerializer(serializers.ModelSerializer):
     mission = InviteMissionSerializer(read_only=True)
     invited_user = PublicUserSerializer(read_only=True)
     invited_by = PublicUserSerializer(read_only=True)
+    invited_by_callsign = serializers.CharField(
+        source="invited_by.preferred_callsign", read_only=True, default=""
+    )
 
     class Meta:
         model = MissionInvite
-        fields = ["id", "mission", "invited_user", "invited_by", "created_at"]
+        fields = [
+            "id",
+            "mission",
+            "invited_user",
+            "invited_by",
+            "invited_by_callsign",
+            "created_at",
+        ]
         read_only_fields = fields
+
+
+class MissionSettingsSerializer(serializers.Serializer):
+    members_can_invite = serializers.BooleanField(
+        help_text="Whether any member (not just the owner) can invite people and answer requests."
+    )
+
+
+class JoinCodeSerializer(serializers.Serializer):
+    code = serializers.CharField(help_text="The code in the mission's QR (`rtap:j1:<code>`).")
 
 
 class InviteAcceptedSerializer(serializers.Serializer):

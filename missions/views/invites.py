@@ -12,9 +12,9 @@ from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
 from core.site_settings import get_site_settings
 from missions import events
-from missions.access import is_owner, seats_used, visible_mission_or_404
+from missions.access import can_invite, is_owner, seats_used, visible_mission_or_404
 from missions.models import Mission, MissionInvite, MissionMember
-from missions.permissions import CanShare
+from missions.permissions import CanShare, require_callsign
 from missions.serializers import (
     InviteAcceptedSerializer,
     InviteCreateSerializer,
@@ -51,6 +51,13 @@ def _lock_my_invite_and_mission(user, invite_id) -> tuple[MissionInvite, Mission
     return invite, mission
 
 
+def _require_can_invite(user, mission) -> None:
+    if not can_invite(user, mission):
+        raise ApiError(
+            "not_allowed_to_invite", "Only the owner can invite to this mission right now.", 403
+        )
+
+
 def _lock_live_mission(mission_id) -> Mission:
     """Lock the mission row; a deleted or missing mission is a 404."""
     mission = (
@@ -78,13 +85,15 @@ class MissionInvitesView(ThrottledView):
         tags=["Invites"],
         summary="List a mission's pending invites",
         description=(
-            "Invites to this mission that haven't been answered yet, oldest first. Any active"
-            " member can see them. A mission the user isn't in is 404."
+            "Invites to this mission that haven't been answered yet, oldest first. The owner can"
+            " see them, and so can any active member when the mission lets members invite"
+            " (`not_allowed_to_invite` otherwise). A mission the user isn't in is 404."
         ),
         responses={200: InviteSerializer(many=True), **error_responses(401, 403, 404)},
     )
     def get(self, request, mission_id):
         mission = visible_mission_or_404(request.user, mission_id)
+        _require_can_invite(request.user, mission)
         invites = _invite_queryset().filter(mission=mission).order_by("created_at")
         return Response(InviteSerializer(invites, many=True).data)
 
@@ -92,7 +101,9 @@ class MissionInvitesView(ThrottledView):
         tags=["Invites"],
         summary="Invite a user",
         description=(
-            "Invite a user to this mission by their public ID. Any active member can invite."
+            "Invite a user to this mission by their public ID. The owner can invite, and so can any"
+            " active member when the mission lets members invite (`not_allowed_to_invite`"
+            " otherwise). The caller needs a callsign (`callsign_required`)."
             " Refused when the user doesn't exist (`user_not_found`), is the caller, is already a"
             " member or already invited, or when the mission has no free seats (`mission_full`;"
             " members plus pending invites count against the site's seat cap). Needs sharing to"
@@ -105,8 +116,10 @@ class MissionInvitesView(ThrottledView):
         serializer = InviteCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
-            visible_mission_or_404(request.user, mission_id)
+            _require_can_invite(request.user, visible_mission_or_404(request.user, mission_id))
+            require_callsign(request.user)
             mission = _lock_live_mission(mission_id)
+            _require_can_invite(request.user, mission)
             pid = normalize_public_id(serializer.validated_data["public_id"])
             invitee = (
                 User.objects.filter(
@@ -174,7 +187,8 @@ class MyInvitesView(APIView):
         summary="My invites",
         description=(
             "Invites waiting for the signed-in user to accept or decline, oldest first, with the"
-            " mission's name and who sent each one."
+            " mission's name and who sent each one. Doesn't need a subscription, so someone"
+            " without one still sees the invite."
         ),
         responses={200: InviteSerializer(many=True), **error_responses(401, 403)},
     )
@@ -196,12 +210,13 @@ class InviteAcceptView(APIView):
         description=(
             "Join the mission. Returns its id; the mission then reaches the device through sync."
             " A cancelled invite, or a mission deleted in the meantime, is 404. Needs sharing to"
-            " be on (`sharing_disabled`)."
+            " be on (`sharing_disabled`). The user needs a callsign (`callsign_required`)."
         ),
         request=None,
         responses={200: InviteAcceptedSerializer, **error_responses(401, 403, 404)},
     )
     def post(self, request, invite_id):
+        require_callsign(request.user)
         with transaction.atomic():
             invite, mission = _lock_my_invite_and_mission(request.user, invite_id)
             membership, joined = MissionMember.objects.get_or_create(
