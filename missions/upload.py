@@ -121,14 +121,17 @@ def forbidden(index: int, detail: str = "You can't make this change.") -> ApiErr
 def departing(index: int, reason: str, token, keep_copy: bool) -> ApiError:
     """`data.reason` says why, so a phone doesn't keep a copy of a mission it was force
     removed from; `data.token` names the departure (the copy's id derives from it) and
-    `data.keep_copy` is the user's choice on a leave."""
+    `data.keep_copy` is the user's choice on a leave. With no token known, `data.token` is
+    left out (never made up: each phone must build the same copy id), and the phone keeps
+    its upload queued until one arrives."""
+    extra = {} if token is None else {"token": str(token)}
     return _refuse(
         "mission_departing",
         index,
         "You are no longer a member of this mission. Copy it, then acknowledge the departure.",
         reason=reason,
-        token=str(token),
         keep_copy=keep_copy,
+        **extra,
     )
 
 
@@ -136,7 +139,7 @@ def lock_mission(mission_id) -> Mission | None:
     return Mission.objects.select_for_update().filter(pk=mission_id).first()
 
 
-def departure_info(user: User, mission: Mission) -> tuple[str, uuid.UUID, bool] | None:
+def departure_info(user: User, mission: Mission) -> tuple[str, uuid.UUID | None, bool] | None:
     """How the user is departing the mission, or None: (reason, token, keep_copy) from a
     departing member row, or from an ended membership (`MissionDeparture`) with no member row
     (another phone of the same account may not have copied the mission yet)."""
@@ -145,7 +148,7 @@ def departure_info(user: User, mission: Mission) -> tuple[str, uuid.UUID, bool] 
         if member.state != MissionMember.State.DEPARTING:
             return None
         ended = MissionDeparture.objects.filter(mission=mission, user=user).first()
-        token = member.departure_token or (ended.token if ended else uuid.uuid4())
+        token = member.departure_token or (ended.token if ended else None)
         return (member.departure_reason or MissionMember.Reason.REMOVED, token, True)
     ended = MissionDeparture.objects.filter(mission=mission, user=user).first()
     if ended is None:

@@ -47,7 +47,10 @@ def register_and_confirm(email):
 
 
 def now_ms():
-    return int(time.time() * 1000)
+    """The edit time for an upload, 1 ms ahead: truncated to the millisecond, the clock can
+    fall before the test grant's `starts_at` (microseconds) and the edit would be set aside
+    as made while lapsed. The server clamps it to its own clock."""
+    return int(time.time() * 1000) + 1
 
 
 def test_sharing_flow():

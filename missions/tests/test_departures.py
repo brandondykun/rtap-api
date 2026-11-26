@@ -325,6 +325,32 @@ def test_mission_departing_after_delete_says_mission_deleted():
     assert uuid.UUID(body["data"]["token"])
 
 
+def make_departing_without_token(owner, a):
+    """A departing member row from before tokens (backfill should prevent it)."""
+    mission = make_mission(owner, members=[a])
+    MissionMember.objects.filter(mission=mission, user=a).update(
+        state="departing", departure_reason="removed", departure_token=None
+    )
+    return mission
+
+
+def test_mission_departing_without_a_token_leaves_it_out():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_departing_without_token(owner, a)
+    first, second = upload_item(a, mission).json(), upload_item(a, mission).json()
+    assert first["code"] == second["code"] == "mission_departing"
+    assert "token" not in first["data"] and "token" not in second["data"]
+    assert first["data"]["reason"] == "removed"
+
+
+def test_mission_departing_falls_back_to_the_departure_token():
+    owner, a = make_user("o@x.com"), make_user("a@x.com")
+    mission = make_departing_without_token(owner, a)
+    ended = MissionDeparture.objects.create(mission=mission, user=a, reason="removed")
+    data = upload_item(a, mission).json()["data"]
+    assert data["token"] == str(ended.token)
+
+
 def test_unrelated_mission_still_forbidden():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner)
