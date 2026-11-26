@@ -1,7 +1,7 @@
 from accounts.models import User
 from core.exceptions import ApiError
 
-from .models import Mission, MissionMember
+from .models import Mission, MissionJoinRequest, MissionMember
 
 
 def _not_found() -> ApiError:
@@ -22,6 +22,16 @@ def visible_mission_or_404(user: User, mission_id) -> Mission:
         raise _not_found() from None
 
 
+def lock_live_mission_or_404(mission_id) -> Mission:
+    """Lock the mission row (inside a transaction); a deleted or missing mission is a 404."""
+    mission = (
+        Mission.objects.select_for_update().filter(pk=mission_id, deleted_at__isnull=True).first()
+    )
+    if mission is None:
+        raise _not_found()
+    return mission
+
+
 def active_membership(user: User, mission: Mission) -> MissionMember | None:
     return MissionMember.objects.filter(
         mission=mission, user=user, state=MissionMember.State.ACTIVE
@@ -33,7 +43,17 @@ def is_owner(user: User, mission: Mission) -> bool:
 
 
 def seats_used(mission: Mission) -> int:
-    """Active members plus pending invites (departing members don't count)."""
+    """Active members plus pending invites and pending join requests (departing members and
+    declined requests don't count)."""
     return (
-        mission.members.filter(state=MissionMember.State.ACTIVE).count() + mission.invites.count()
+        mission.members.filter(state=MissionMember.State.ACTIVE).count()
+        + mission.invites.count()
+        + mission.join_requests.filter(state=MissionJoinRequest.State.PENDING).count()
     )
+
+
+def can_invite(user: User, mission: Mission) -> bool:
+    """The owner, or any active member when the mission lets members invite."""
+    if is_owner(user, mission):
+        return True
+    return mission.members_can_invite and active_membership(user, mission) is not None

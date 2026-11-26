@@ -76,10 +76,14 @@ def op(kind, table, row_id, data=None):
     return operation
 
 
-def refused(res, code, index=0):
+def refused(res, code, index=0, **extra):
     assert res.status_code == 422, res.json()
     assert res.json()["code"] == code
-    assert res.json()["data"] == {"index": index}
+    data = dict(res.json()["data"])
+    if code == "mission_departing":
+        assert uuid.UUID(data.pop("token"))
+        assert isinstance(data.pop("keep_copy"), bool)
+    assert data == {"index": index, **extra}
 
 
 def test_member_creates_edits_deletes_item():
@@ -224,13 +228,13 @@ def test_departing_member_gets_mission_departing():
         op("PUT", "overlays", uuid.uuid4(), overlay_data(mission)),
         op("PUT", "map_item_overlays", uuid.uuid4(), link_data(mission, item.id, uuid.uuid4())),
     ):
-        refused(upload(client, [operation]), "mission_departing")
+        refused(upload(client, [operation]), "mission_departing", reason="removed")
 
     # Departing comes before "mission deleted".
     other = make_mission(owner, members=[member])
     end_mission(other)
     res = upload(client, [op("PUT", "overlays", uuid.uuid4(), overlay_data(other))])
-    refused(res, "mission_departing")
+    refused(res, "mission_departing", reason="mission_deleted")
 
 
 def test_cannot_move_item():
@@ -720,7 +724,7 @@ def test_departing_put_of_deleted_row_gets_mission_departing():
     assert upload(client_for(owner), [op("DELETE", "map_items", item.id)]).status_code == 200
     remove_member(mission, MissionMember.objects.get(user=member), force=False)
     res = upload(client_for(member), [op("PUT", "map_items", item.id, item_data(mission))])
-    refused(res, "mission_departing")
+    refused(res, "mission_departing", reason="removed")
 
 
 def test_owner_other_device_child_delete_on_soft_deleted_mission_is_set_aside():

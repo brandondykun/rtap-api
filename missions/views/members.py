@@ -11,7 +11,7 @@ from core.schema import error_responses
 from missions.access import is_owner, visible_mission_or_404
 from missions.lifecycle import leave_mission, remove_member
 from missions.models import Mission, MissionMember
-from missions.serializers import MemberSerializer, RemoveMemberSerializer
+from missions.serializers import LeaveSerializer, MemberSerializer, RemoveMemberSerializer
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
 
@@ -65,18 +65,22 @@ class MissionLeaveView(APIView):
         description=(
             "Leave the mission. Membership ends at once, so the app must copy the mission locally"
             " before calling this; after it, sync stops sending the mission. The owner can't"
-            " leave (`owner_cannot_leave`); they delete the mission instead."
+            " leave (`owner_cannot_leave`); they delete the mission instead. Send the phone's"
+            " departure `token` (a new UUID) and whether the user chose to `keep_copy`; the"
+            " account's other phones learn both from `GET departures/` and `mission_departing`."
         ),
-        request=None,
+        request=LeaveSerializer,
         responses={204: None, **error_responses(400, 401, 403, 404)},
     )
     def post(self, request, mission_id):
+        serializer = LeaveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             Mission.objects.select_for_update().filter(pk=mission_id).first()
             mission = visible_mission_or_404(request.user, mission_id)
             if is_owner(request.user, mission):
                 raise _owner_cannot_leave()
-            leave_mission(mission, request.user)
+            leave_mission(mission, request.user, **serializer.validated_data)
         return Response(status=204)
 
 

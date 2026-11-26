@@ -66,6 +66,13 @@ class SiteSettings(models.Model):
         help_text="Days a mission's activity events are kept. At least 7.",
     )
     rate_mission_invite = rate_field("30/hour")
+    rate_mission_join_request = models.CharField(
+        max_length=16,
+        default="30/hour",
+        # The pre-deploy migration runs while the old code, which doesn't know the column, serves.
+        db_default="30/hour",
+        validators=[validate_rate],
+    )
     rate_sync_upload = rate_field("600/min")
     rate_user_lookup = rate_field("30/min")
     rate_auth_login = rate_field("10/min")

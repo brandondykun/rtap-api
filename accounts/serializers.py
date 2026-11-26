@@ -2,7 +2,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import serializers
 
-from subscriptions.access import active_subscription
+from subscriptions.access import active_subscription, last_ended_at
 from subscriptions.serializers import SubscriptionSerializer
 
 from .identity import normalize_callsign
@@ -12,6 +12,9 @@ from .models import User
 class UserSerializer(serializers.ModelSerializer):
     email_confirmed = serializers.BooleanField(read_only=True)
     subscription = serializers.SerializerMethodField()
+    subscription_ended_at = serializers.SerializerMethodField(
+        help_text="When the user's most recent subscription that has ended ended; null if none has."
+    )
 
     class Meta:
         model = User
@@ -23,6 +26,7 @@ class UserSerializer(serializers.ModelSerializer):
             "preferred_callsign",
             "date_joined",
             "subscription",
+            "subscription_ended_at",
         ]
         read_only_fields = ["id", "email", "public_id", "date_joined"]
 
@@ -30,6 +34,11 @@ class UserSerializer(serializers.ModelSerializer):
     def get_subscription(self, obj):
         subscription = active_subscription(obj)
         return SubscriptionSerializer(subscription).data if subscription else None
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_subscription_ended_at(self, obj):
+        ended = last_ended_at(obj)
+        return serializers.DateTimeField().to_representation(ended) if ended else None
 
     def validate_preferred_callsign(self, value: str) -> str:
         try:

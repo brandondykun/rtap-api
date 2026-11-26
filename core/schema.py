@@ -19,6 +19,8 @@ ERROR_CODES = (
     "sharing_disabled",
     "not_mission_owner",
     "subscription_required",
+    "callsign_required",
+    "not_allowed_to_invite",
     # Codes and accounts (400)
     "invalid_code",
     "code_expired",
@@ -34,6 +36,8 @@ ERROR_CODES = (
     "already_member",
     "already_invited",
     "mission_full",
+    "join_code_invalid",
+    "already_requested",
     "owner_cannot_leave",
     # Sync upload
     "batch_too_large",
@@ -64,6 +68,14 @@ class ErrorDataSerializer(serializers.Serializer):
     index = serializers.IntegerField(
         required=False,
         help_text="With a refused upload (422): the position of the refused operation, when known.",
+    )
+    reason = serializers.ChoiceField(
+        choices=["removed", "mission_deleted", "left", "force_removed"],
+        required=False,
+        help_text=(
+            "With mission_departing: why the user is departing. With force_removed the device"
+            " keeps no copy."
+        ),
     )
 
 

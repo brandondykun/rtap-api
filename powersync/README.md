@@ -42,6 +42,15 @@ The reply is newline-delimited JSON: a `checkpoint` with a `my_missions` bucket 
 `synced_mission_events`. Its `id` is a bigint, and PowerSync 1.29 accepts `CAST(id AS TEXT) AS id` in the stream query
 (the client sees `"id":"264"`). `fields` and `values` are renamed `changed_fields` and `new_values` and arrive as JSON text.
 
+## Members
+
+`mission_members` syncs as `synced_mission_members` (`id` cast to text, `mission_id`, `public_id`, `callsign`,
+`is_owner`, `state`, `departure_reason`, `joined_at`); `user_id` is never sent. The query is
+`WHERE mission_id IN mine AND (state = 'active' OR user_id = auth.user_id())`: other people's departing rows are hidden,
+the user's own row arrives in either state. PowerSync 1.29 accepts `auth.user_id()` directly in a data query, so no
+second `with:` parameter is needed. The `missions` rows also carry `members_can_invite` and `owner_public_id`. The
+publication covers whole tables, so new columns replicate without a migration.
+
 ## Phone
 
 The sync pass hands the app `POWERSYNC_URL` as its endpoint, which defaults to `http://localhost:8090`: fine for a

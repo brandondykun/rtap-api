@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from accounts.serializers import PublicUserSerializer
 
-from .models import MissionEvent, MissionInvite, MissionMember
+from .models import MissionDeparture, MissionEvent, MissionInvite, MissionJoinRequest, MissionMember
 
 
 class InviteCreateSerializer(serializers.Serializer):
@@ -24,11 +24,63 @@ class InviteSerializer(serializers.ModelSerializer):
     mission = InviteMissionSerializer(read_only=True)
     invited_user = PublicUserSerializer(read_only=True)
     invited_by = PublicUserSerializer(read_only=True)
+    invited_by_callsign = serializers.CharField(
+        source="invited_by.preferred_callsign", read_only=True, default=""
+    )
 
     class Meta:
         model = MissionInvite
-        fields = ["id", "mission", "invited_user", "invited_by", "created_at"]
+        fields = [
+            "id",
+            "mission",
+            "invited_user",
+            "invited_by",
+            "invited_by_callsign",
+            "created_at",
+        ]
         read_only_fields = fields
+
+
+class JoinRequestCreateSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128, help_text="The code in a mission's QR.")
+
+
+class JoinRequestSerializer(serializers.ModelSerializer):
+    """A request I sent, with the mission's name and size."""
+
+    mission_id = serializers.UUIDField(read_only=True)
+    mission_name = serializers.CharField(source="mission.name", read_only=True)
+    member_count = serializers.SerializerMethodField(help_text="Active members.")
+
+    class Meta:
+        model = MissionJoinRequest
+        fields = ["id", "mission_id", "mission_name", "member_count", "state", "created_at"]
+        read_only_fields = fields
+
+    def get_member_count(self, join_request) -> int:
+        return join_request.mission.members.filter(state=MissionMember.State.ACTIVE).count()
+
+
+class MissionJoinRequestSerializer(serializers.ModelSerializer):
+    """A pending request to join a mission, as its approvers see it."""
+
+    public_id = serializers.CharField(source="user.public_id", read_only=True)
+    callsign = serializers.CharField(source="user.preferred_callsign", read_only=True)
+
+    class Meta:
+        model = MissionJoinRequest
+        fields = ["id", "public_id", "callsign", "created_at"]
+        read_only_fields = fields
+
+
+class MissionSettingsSerializer(serializers.Serializer):
+    members_can_invite = serializers.BooleanField(
+        help_text="Whether any member (not just the owner) can invite people and answer requests."
+    )
+
+
+class JoinCodeSerializer(serializers.Serializer):
+    code = serializers.CharField(help_text="The code in the mission's QR (`rtap:j1:<code>`).")
 
 
 class InviteAcceptedSerializer(serializers.Serializer):
@@ -49,11 +101,28 @@ class RemoveMemberSerializer(serializers.Serializer):
     )
 
 
+class LeaveSerializer(serializers.Serializer):
+    token = serializers.UUIDField(
+        help_text="The phone's id for this departure. The departure copy's id derives from it."
+    )
+    keep_copy = serializers.BooleanField(
+        help_text="Whether the user chose to keep a copy; the account's other phones follow it."
+    )
+
+
 class DepartureSerializer(serializers.Serializer):
     mission_id = serializers.UUIDField()
+    token = serializers.UUIDField(help_text="Names this departure; the copy's id derives from it.")
+    keep_copy = serializers.BooleanField(
+        help_text="Always true unless the user left and chose not to keep a copy."
+    )
     mission_name = serializers.CharField()
-    reason = serializers.ChoiceField(choices=MissionMember.Reason.choices)
+    reason = serializers.ChoiceField(choices=MissionDeparture.Reason.choices)
     departed_at = serializers.DateTimeField()
+    pending = serializers.BooleanField(
+        help_text="True while the mission still syncs to the device (copy it, then acknowledge)."
+        " False for an ended membership: copy the mission if it isn't on this phone yet."
+    )
 
 
 class EventSerializer(serializers.ModelSerializer):

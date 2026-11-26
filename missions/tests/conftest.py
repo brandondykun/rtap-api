@@ -1,4 +1,6 @@
 import time
+import uuid
+from datetime import UTC, datetime
 
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -11,12 +13,17 @@ from subscriptions.tests.helpers import subscribe
 PASSWORD = "correct horse 42"
 
 
-def make_user(email, confirmed=True, subscribed=True):
+def make_user(email, confirmed=True, subscribed=True, callsign=None):
+    """A user with a callsign (default: the part of the email before the @, upper-cased)."""
     user = User.objects.create_user(
-        email, PASSWORD, email_confirmed_at=timezone.now() if confirmed else None
+        email,
+        PASSWORD,
+        email_confirmed_at=timezone.now() if confirmed else None,
+        preferred_callsign=email.split("@")[0].upper() if callsign is None else callsign,
     )
     if subscribed:
-        subscribe(user)
+        # Subscribed since the epoch: edits stamped at any past time count as made while subscribed.
+        subscribe(user, starts_at=datetime.fromtimestamp(0, tz=UTC), minutes=60 * 24 * 365 * 200)
     return user
 
 
@@ -46,3 +53,12 @@ def make_mission(owner, *, members=(), name="Op"):
 
 def upload(client, operations):
     return client.post("/api/v1/sync/upload/", {"operations": operations}, format="json")
+
+
+def leave(user, mission, *, keep_copy=True, token=None):
+    """POST the leave with the phone's departure token and copy choice."""
+    return client_for(user).post(
+        f"/api/v1/missions/{mission.id}/leave/",
+        {"token": str(token or uuid.uuid4()), "keep_copy": keep_copy},
+        format="json",
+    )

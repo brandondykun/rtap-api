@@ -13,6 +13,9 @@ Conventions:
   row was made (its `created_at`); the server's clock for membership and invite actions.
 - `invite` events: `subject_id` is the invite's id; `target_public_id` is always the invitee
   (for `accepted`/`declined` the invitee is also the actor).
+- `join_request` events: like invites; `subject_id` is the request's id and `target_public_id`
+  the requester (also the actor for `sent` and `cancelled` by them); an approver is the actor
+  for `accepted`/`declined`.
 - `member` events: `subject_id` is the member's public ID (stable across re-joins, and still
   meaningful after a force removal deletes the row); `target_public_id` is that member too,
   including `joined`/`left`/`account_deleted` where they are also the actor.
@@ -39,6 +42,7 @@ OVERLAY = "overlay"
 MAP_ITEM_OVERLAY = "map_item_overlay"
 MEMBER = "member"
 INVITE = "invite"
+JOIN_REQUEST = "join_request"
 
 CREATED = "created"
 UPDATED = "updated"
@@ -53,7 +57,7 @@ REMOVED = "removed"
 FORCE_REMOVED = "force_removed"
 ACCOUNT_DELETED = "account_deleted"
 
-SUBJECTS = (MISSION, MAP_ITEM, OVERLAY, MAP_ITEM_OVERLAY, INVITE, MEMBER)
+SUBJECTS = (MISSION, MAP_ITEM, OVERLAY, MAP_ITEM_OVERLAY, INVITE, JOIN_REQUEST, MEMBER)
 
 # The known actions per subject (the spec's table). Plain text in the database, not choices.
 ACTIONS = {
@@ -62,6 +66,7 @@ ACTIONS = {
     OVERLAY: (CREATED, UPDATED, DELETED),
     MAP_ITEM_OVERLAY: (CREATED, DELETED),
     INVITE: (SENT, ACCEPTED, DECLINED, CANCELLED),
+    JOIN_REQUEST: (SENT, ACCEPTED, DECLINED, CANCELLED),
     MEMBER: (JOINED, LEFT, REMOVED, FORCE_REMOVED, ACCOUNT_DELETED),
 }
 
@@ -160,6 +165,20 @@ def record_invite(mission, actor, invite, action: str) -> None:
         occurred_at=now_ms(),
         target_public_id=invitee.public_id,
         subject_name=invitee.preferred_callsign,
+    )
+
+
+def record_join_request(mission, actor, join_request, action: str) -> None:
+    requester = join_request.user
+    record(
+        mission,
+        actor,
+        subject=JOIN_REQUEST,
+        subject_id=join_request.pk,
+        action=action,
+        occurred_at=now_ms(),
+        target_public_id=requester.public_id,
+        subject_name=requester.preferred_callsign,
     )
 
 

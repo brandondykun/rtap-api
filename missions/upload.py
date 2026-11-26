@@ -11,13 +11,16 @@ Each table has a `TableHandler` in `HANDLERS`.
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
+from subscriptions.access import active_subscription
 
 from . import deleted_rows, events
+from .access import is_owner
 from .field_times import apply_fields, create_time, edit_time
 from .lifecycle import end_mission
 from .models import (
@@ -25,12 +28,14 @@ from .models import (
     MapItemOverlay,
     MapItemOverlayAlias,
     Mission,
+    MissionDeparture,
     MissionMember,
     Overlay,
     RefusedUpload,
     SetAsideOperation,
 )
 from .upload_serializers import (
+    EDITED_WHILE_LAPSED,
     LINKED_ROW_DELETED,
     MISSION_DELETED,
     ROW_DELETED,
@@ -88,8 +93,21 @@ class Context:
         self.set_aside.append(SetAside(index=index, reason=reason))
 
 
-def _refuse(code: str, index: int | None, detail: str) -> ApiError:
-    return ApiError(code, detail, 422, data=None if index is None else {"index": index})
+def set_aside_if_lapsed(ctx: Context, index: int, mission: Mission, at_ms: int) -> bool:
+    """Set aside an edit to a mission the user doesn't own when they had no active subscription
+    at the edit's time (`at_ms`, client milliseconds). True when it was set aside."""
+    if is_owner(ctx.user, mission):
+        return False
+    at = datetime.fromtimestamp(at_ms / 1000, tz=UTC)
+    if active_subscription(ctx.user, at=at) is not None:
+        return False
+    ctx.set_aside_operation(index, EDITED_WHILE_LAPSED, mission.pk)
+    return True
+
+
+def _refuse(code: str, index: int | None, detail: str, **extra) -> ApiError:
+    data = ({} if index is None else {"index": index}) | extra
+    return ApiError(code, detail, 422, data=data or None)
 
 
 def invalid(index: int | None, detail: str) -> ApiError:
@@ -100,11 +118,20 @@ def forbidden(index: int, detail: str = "You can't make this change.") -> ApiErr
     return _refuse("forbidden_operation", index, detail)
 
 
-def departing(index: int) -> ApiError:
+def departing(index: int, reason: str, token, keep_copy: bool) -> ApiError:
+    """`data.reason` says why, so a phone doesn't keep a copy of a mission it was force
+    removed from; `data.token` names the departure (the copy's id derives from it) and
+    `data.keep_copy` is the user's choice on a leave. With no token known, `data.token` is
+    left out (never made up: each phone must build the same copy id), and the phone keeps
+    its upload queued until one arrives."""
+    extra = {} if token is None else {"token": str(token)}
     return _refuse(
         "mission_departing",
         index,
         "You are no longer a member of this mission. Copy it, then acknowledge the departure.",
+        reason=reason,
+        keep_copy=keep_copy,
+        **extra,
     )
 
 
@@ -112,10 +139,32 @@ def lock_mission(mission_id) -> Mission | None:
     return Mission.objects.select_for_update().filter(pk=mission_id).first()
 
 
+def departure_info(user: User, mission: Mission) -> tuple[str, uuid.UUID | None, bool] | None:
+    """How the user is departing the mission, or None: (reason, token, keep_copy) from a
+    departing member row, or from an ended membership (`MissionDeparture`) with no member row
+    (another phone of the same account may not have copied the mission yet)."""
+    member = MissionMember.objects.filter(mission=mission, user=user).first()
+    if member is not None:
+        if member.state != MissionMember.State.DEPARTING:
+            return None
+        ended = MissionDeparture.objects.filter(mission=mission, user=user).first()
+        token = member.departure_token or (ended.token if ended else None)
+        return (member.departure_reason or MissionMember.Reason.REMOVED, token, True)
+    ended = MissionDeparture.objects.filter(mission=mission, user=user).first()
+    if ended is None:
+        return None
+    return (ended.reason, ended.token, ended.keep_copy)
+
+
 def is_departing(user: User, mission: Mission) -> bool:
-    return MissionMember.objects.filter(
-        mission=mission, user=user, state=MissionMember.State.DEPARTING
-    ).exists()
+    return departure_info(user, mission) is not None
+
+
+def refuse_if_departing(ctx: Context, index: int, mission: Mission) -> None:
+    """Raises `mission_departing` (reason, token, keep_copy) when the user is departing."""
+    info = departure_info(ctx.user, mission)
+    if info is not None:
+        raise departing(index, *info)
 
 
 def is_active_member(user: User, mission: Mission) -> bool:
@@ -136,8 +185,7 @@ def is_owner_of_deleted(user: User, mission: Mission) -> bool:
 def require_member(ctx: Context, index: int, mission: Mission) -> None:
     """Departing first (the device must copy the mission), then active membership of a mission
     that isn't deleted."""
-    if is_departing(ctx.user, mission):
-        raise departing(index)
+    refuse_if_departing(ctx, index, mission)
     if not is_active_member(ctx.user, mission):
         raise forbidden(index)
 
@@ -230,8 +278,7 @@ class MissionHandler(TableHandler):
         edit of the row that now exists."""
         mission = lock_mission(id)
         if mission is not None:
-            if is_departing(ctx.user, mission):
-                raise departing(index)
+            refuse_if_departing(ctx, index, mission)
             if is_owner_of_deleted(ctx.user, mission):
                 validated(index, MissionDataSerializer, data, partial=False)
                 ctx.set_aside_operation(index, MISSION_DELETED, mission.pk)
@@ -275,8 +322,7 @@ class MissionHandler(TableHandler):
             validated(index, MissionDataSerializer, data, partial=True)
             ctx.set_aside_operation(index, ROW_DELETED, id)
             return
-        if is_departing(ctx.user, mission):
-            raise departing(index)
+        refuse_if_departing(ctx, index, mission)
         if is_owner_of_deleted(ctx.user, mission):
             validated(index, MissionDataSerializer, data, partial=True)
             ctx.set_aside_operation(index, MISSION_DELETED, mission.pk)
@@ -290,6 +336,8 @@ class MissionHandler(TableHandler):
                 raise forbidden(index, "Only the mission's owner can change it.")
         values = validated(index, MissionDataSerializer, data, partial=True)
         at = edit_time(values, ctx.now_ms)
+        if set_aside_if_lapsed(ctx, index, mission, at):
+            return
         name = mission.name
         written = apply_fields(mission, self._values(values), at)
         mission.save()
@@ -299,8 +347,7 @@ class MissionHandler(TableHandler):
         mission = lock_mission(id)
         if mission is None:
             return  # already gone: a retry
-        if is_departing(ctx.user, mission):
-            raise departing(index)
+        refuse_if_departing(ctx, index, mission)
         if mission.owner_id != ctx.user.pk:
             raise forbidden(index, "Only the mission's owner can delete it.")
         if mission.deleted_at is not None:
@@ -391,12 +438,14 @@ class ChildHandler(TableHandler):
             require_member(ctx, index, mission)
             values = validated(index, self.data_serializer, data, partial=False)
             self._check_unchanged(index, row, values)
+            if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
+                return
             self._write(ctx, mission, row, values)
             return
         claimed = _uuid(data.get("mission_id"))
         mission = lock_mission(claimed) if claimed is not None else None
-        if mission is not None and is_departing(ctx.user, mission):
-            raise departing(index)
+        if mission is not None:
+            refuse_if_departing(ctx, index, mission)
         # Before the deleted-ids check, so a deleted id isn't revealed to an outsider.
         if mission is not None and mission.deleted_at is None:
             if not is_active_member(ctx.user, mission):
@@ -408,6 +457,8 @@ class ChildHandler(TableHandler):
             return
         if mission is None or mission.deleted_at is not None:
             ctx.set_aside_operation(index, MISSION_DELETED, values["mission_id"])
+            return
+        if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
             return
         try:
             self.create(ctx, index, id, mission, values)
@@ -447,6 +498,8 @@ class ChildHandler(TableHandler):
         require_member(ctx, index, mission)
         values = validated(index, self.data_serializer, data, partial=True)
         self._check_unchanged(index, row, values)
+        if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
+            return
         self._write(ctx, mission, row, values)
 
     def delete(self, ctx, index, id, data):
@@ -460,6 +513,8 @@ class ChildHandler(TableHandler):
             return
         require_member(ctx, index, mission)
         at = delete_time(data, ctx.now_ms)
+        if set_aside_if_lapsed(ctx, index, mission, at):
+            return
         link_handler = HANDLERS[MapItemOverlayHandler.table]
         for link in self.cascaded_links(
             row

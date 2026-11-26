@@ -6,23 +6,53 @@ keeps syncing to them (read-only) until their device has copied it and acknowled
 Every change here is logged (`missions.events`) in the same transaction.
 """
 
+import uuid
+from datetime import timedelta
+
 from django.db import transaction
 from django.utils import timezone
 
 from . import events
-from .models import Mission, MissionMember
+from .models import Mission, MissionDeparture, MissionMember
+
+ENDED_DAYS = 30
+
+
+def has_recent_departures(mission: Mission) -> bool:
+    """Someone's ended-membership record is newer than 30 days: their other phones may still
+    need the mission, so a deleted mission is kept (the daily prune removes it later)."""
+    return MissionDeparture.objects.filter(
+        mission=mission, at__gte=timezone.now() - timedelta(days=ENDED_DAYS)
+    ).exists()
 
 
 def _lock(mission_id) -> Mission | None:
     return Mission.objects.select_for_update().filter(pk=mission_id).first()
 
 
+def record_departure(
+    mission: Mission, user, reason: str, *, token=None, keep_copy: bool = True
+) -> uuid.UUID:
+    """Remember that the user's membership ended (upsert), so their other phones still copy the
+    mission and show a notice after the member row is gone. Each departure gets a token (the
+    phone's for a leave, else a new one), which is returned. Call inside the membership
+    change's transaction."""
+    token = token or uuid.uuid4()
+    MissionDeparture.objects.update_or_create(
+        mission=mission,
+        user=user,
+        defaults={"reason": reason, "at": timezone.now(), "token": token, "keep_copy": keep_copy},
+    )
+    return token
+
+
 def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None) -> None:
     """Delete a mission for its owner (`actor`, default the owner; a User or a public ID).
 
     With no member rows besides the owner's (active or departing) it is hard deleted. Otherwise
-    it is soft deleted so the other devices can finish copying it: pending invites go, active
-    members become departing, departing members keep their reason, and the owner's row goes.
+    it is soft deleted so the other devices can finish copying it: pending invites and join
+    requests go, active members become departing, departing members keep their reason, and the
+    owner's row goes.
     Logs the mission's `deleted` event (a hard delete takes it with the rest of the log).
     """
     with transaction.atomic():
@@ -45,11 +75,15 @@ def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None)
         locked.deleted_at = timezone.now()
         locked.save(update_fields=["deleted_at"])
         locked.invites.all().delete()
-        others.filter(state=MissionMember.State.ACTIVE).update(
-            state=MissionMember.State.DEPARTING,
-            departure_reason=MissionMember.Reason.MISSION_DELETED,
-            departed_at=timezone.now(),
-        )
+        locked.join_requests.all().delete()
+        for member in others.filter(state=MissionMember.State.ACTIVE).select_related("user"):
+            token = record_departure(locked, member.user, MissionDeparture.Reason.MISSION_DELETED)
+            MissionMember.objects.filter(pk=member.pk).update(
+                state=MissionMember.State.DEPARTING,
+                departure_reason=MissionMember.Reason.MISSION_DELETED,
+                departed_at=timezone.now(),
+                departure_token=token,
+            )
         locked.members.filter(user_id=locked.owner_id).delete()
 
 
@@ -66,17 +100,24 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor
             member.user,
             events.FORCE_REMOVED if force else events.REMOVED,
         )
+        token = record_departure(
+            locked,
+            member.user,
+            MissionDeparture.Reason.FORCE_REMOVED if force else MissionDeparture.Reason.REMOVED,
+        )
         if force:
             member.delete()
             return
         member.state = MissionMember.State.DEPARTING
         member.departure_reason = MissionMember.Reason.REMOVED
         member.departed_at = timezone.now()
-        member.save(update_fields=["state", "departure_reason", "departed_at"])
+        member.departure_token = token
+        member.save(update_fields=["state", "departure_reason", "departed_at", "departure_token"])
 
 
-def leave_mission(mission: Mission, user) -> bool:
-    """An active non-owner member leaves (the row goes at once). False if they weren't one."""
+def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
+    """An active non-owner member leaves (the row goes at once), with the phone's departure
+    `token` and whether they kept a copy. False if they weren't a member."""
     with transaction.atomic():
         locked = _lock(mission.pk)
         if locked is None:
@@ -86,6 +127,9 @@ def leave_mission(mission: Mission, user) -> bool:
         ).delete()
         if deleted:
             events.record_member(locked, user, user, events.LEFT)
+            record_departure(
+                locked, user, MissionDeparture.Reason.LEFT, token=token, keep_copy=keep_copy
+            )
         return bool(deleted)
 
 
@@ -102,5 +146,9 @@ def acknowledge_departure(user, mission_id) -> None:
         MissionMember.objects.filter(
             mission=mission, user=user, state=MissionMember.State.DEPARTING
         ).delete()
-        if mission.deleted_at is not None and not mission.members.exists():
+        if (
+            mission.deleted_at is not None
+            and not mission.members.exists()
+            and not has_recent_departures(mission)
+        ):
             mission.delete()

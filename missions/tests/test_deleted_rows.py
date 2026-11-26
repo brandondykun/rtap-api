@@ -18,6 +18,7 @@ from missions.models import (
     MapItemOverlay,
     MapItemOverlayAlias,
     Mission,
+    MissionDeparture,
     MissionMember,
     Overlay,
 )
@@ -185,6 +186,7 @@ def test_last_departure_ack_inserts_no_child_entries():
     mission = make_mission(owner, members=[member])
     seed_rows(mission, 10)
     end_mission(mission)
+    MissionDeparture.objects.update(at=timezone.now() - timedelta(days=31))
     with CaptureQueriesContext(connection) as captured:
         acknowledge_departure(member, mission.id)
     assert not Mission.objects.filter(pk=mission.pk).exists()
@@ -220,6 +222,7 @@ def test_last_departure_ack_records_mission():
     mission = make_mission(owner, members=[member])
     seed_item_with_links(owner, mission)
     end_mission(mission)
+    MissionDeparture.objects.update(at=timezone.now() - timedelta(days=31))
     acknowledge_departure(member, mission.id)
     assert not Mission.objects.filter(pk=mission.pk).exists()
     row = DeletedRow.objects.get(mission_id=mission.id)

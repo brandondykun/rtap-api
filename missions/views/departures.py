@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -5,8 +8,8 @@ from rest_framework.views import APIView
 
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
-from missions.lifecycle import acknowledge_departure
-from missions.models import MissionMember
+from missions.lifecycle import ENDED_DAYS, acknowledge_departure
+from missions.models import MissionDeparture, MissionMember
 from missions.serializers import DepartureSerializer
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
@@ -23,7 +26,10 @@ class MyDeparturesView(APIView):
             " hasn't made yet: they were removed (`reason: removed`) or the owner deleted the"
             " mission (`reason: mission_deleted`). The mission keeps syncing to the device until"
             " the departure is acknowledged, so the app should copy each one locally, then"
-            " acknowledge it."
+            " acknowledge it (`pending: true`). Also lists memberships that ended in the last 30"
+            " days and are already acknowledged or were left (`pending: false`): another phone"
+            " of the same account may not have copied that mission yet, so copy it if it isn't"
+            " on this phone."
         ),
         responses={200: DepartureSerializer(many=True), **error_responses(401, 403)},
     )
@@ -36,11 +42,34 @@ class MyDeparturesView(APIView):
         data = [
             {
                 "mission_id": row.mission_id,
+                "token": row.departure_token,
+                "keep_copy": True,
                 "mission_name": row.mission.name,
                 "reason": row.departure_reason,
                 "departed_at": row.departed_at,
+                "pending": True,
             }
             for row in rows
+        ]
+        ended = (
+            MissionDeparture.objects.filter(
+                user=request.user, at__gte=timezone.now() - timedelta(days=ENDED_DAYS)
+            )
+            .exclude(mission__members__user=request.user)
+            .select_related("mission")
+            .order_by("at", "pk")
+        )
+        data += [
+            {
+                "mission_id": row.mission_id,
+                "token": row.token,
+                "keep_copy": row.keep_copy,
+                "mission_name": row.mission.name,
+                "reason": row.reason,
+                "departed_at": row.at,
+                "pending": False,
+            }
+            for row in ended
         ]
         return Response(DepartureSerializer(data, many=True).data)
 
