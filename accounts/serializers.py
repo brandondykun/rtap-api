@@ -83,11 +83,6 @@ class RegisterSerializer(serializers.Serializer):
         " records the current versions of both; the app never sends a version."
     )
 
-    @extend_schema_field(serializers.DateTimeField(allow_null=True))
-    def get_subscription_ended_at(self, obj):
-        ended = last_ended_at(obj)
-        return serializers.DateTimeField().to_representation(ended) if ended else None
-
     def validate_preferred_callsign(self, value: str) -> str:
         try:
             return normalize_callsign(value)
