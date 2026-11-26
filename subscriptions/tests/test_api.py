@@ -87,3 +87,24 @@ def test_test_grant_needs_confirmed_email(api_client, unconfirmed_user):
     resp = api_client.post(reverse("subscription-test"))
     assert resp.status_code == 403
     assert not Subscription.objects.exists()
+
+
+def _z(when):
+    return when.isoformat().replace("+00:00", "Z")
+
+
+def test_me_subscription_ended_at_null_when_never_subscribed(auth_client):
+    assert auth_client.get(reverse("me")).json()["subscription_ended_at"] is None
+
+
+def test_me_subscription_ended_at_null_while_first_subscription_runs(auth_client, user):
+    subscribe(user)
+    assert auth_client.get(reverse("me")).json()["subscription_ended_at"] is None
+
+
+def test_me_subscription_ended_at_is_the_latest_ended(auth_client, user):
+    now = timezone.now()
+    subscribe(user, starts_at=now - timedelta(days=10), minutes=60)
+    later = subscribe(user, starts_at=now - timedelta(days=2), minutes=60)
+    subscribe(user, starts_at=now - timedelta(minutes=5))  # running: hasn't ended
+    assert auth_client.get(reverse("me")).json()["subscription_ended_at"] == _z(later.expires_at)

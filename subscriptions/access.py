@@ -17,6 +17,16 @@ def active_subscription(user, at: datetime | None = None) -> Subscription | None
     )
 
 
+def last_ended_at(user) -> datetime | None:
+    """The end of the user's most recent subscription that has ended, or None if none has."""
+    return (
+        Subscription.objects.filter(user=user, expires_at__lte=timezone.now())
+        .order_by("-expires_at")
+        .values_list("expires_at", flat=True)
+        .first()
+    )
+
+
 def history_cutoff(user) -> datetime | None:
     """Events received before this are visible to the user; None means no limit.
 
@@ -24,14 +34,7 @@ def history_cutoff(user) -> datetime | None:
     (nothing visible) if they never had one."""
     if active_subscription(user) is not None:
         return None
-    now = timezone.now()
-    last_end = (
-        Subscription.objects.filter(user=user, expires_at__lte=now)
-        .order_by("-expires_at")
-        .values_list("expires_at", flat=True)
-        .first()
-    )
-    return last_end or datetime.fromtimestamp(0, tz=UTC)
+    return last_ended_at(user) or datetime.fromtimestamp(0, tz=UTC)
 
 
 def require_subscription(user) -> Subscription:
