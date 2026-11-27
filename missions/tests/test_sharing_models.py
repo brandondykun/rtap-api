@@ -55,3 +55,22 @@ def test_seats_count_pending_requests_not_declined():
 def test_owner_public_id_set_on_create():
     owner = make_user("a@example.com")
     assert make_mission(owner).owner_public_id == owner.public_id
+
+
+def test_member_row_carries_names_and_rank():
+    owner = make_user("a@example.com")
+    owner.first_name, owner.last_name, owner.rank = "John", "Smith", "SGT"
+    owner.save()
+    mission = make_mission(owner)
+    row = MissionMember.objects.get(mission=mission, user=owner)
+    assert (row.first_name, row.last_name, row.rank) == ("John", "Smith", "SGT")
+
+
+def test_name_and_rank_change_updates_every_member_row():
+    owner, other = make_user("a@example.com"), make_user("b@example.com")
+    make_mission(owner, members=[other], name="One")
+    make_mission(owner, members=[other], name="Two")
+    other.first_name, other.last_name, other.rank = "Jane", "Doe", "CPT"
+    other.save()
+    rows = MissionMember.objects.filter(user=other)
+    assert {(r.first_name, r.last_name, r.rank) for r in rows} == {("Jane", "Doe", "CPT")}

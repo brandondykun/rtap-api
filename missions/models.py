@@ -164,6 +164,9 @@ class MissionMember(models.Model):
     # Copied from the user and the mission so devices can sync who is on a team.
     public_id = models.CharField(max_length=9, blank=True)
     callsign = models.CharField(max_length=16, blank=True)
+    first_name = models.CharField(max_length=40, blank=True, db_default="")
+    last_name = models.CharField(max_length=40, blank=True, db_default="")
+    rank = models.CharField(max_length=24, blank=True, db_default="")
     is_owner = models.BooleanField(default=False)
 
     class Meta:
@@ -178,12 +181,18 @@ class MissionMember(models.Model):
     def save(self, *args, **kwargs):
         self.public_id = self.user.public_id
         self.callsign = self.user.preferred_callsign
+        self.first_name = self.user.first_name
+        self.last_name = self.user.last_name
+        self.rank = self.user.rank
         self.is_owner = self.mission.owner_id is not None and self.mission.owner_id == self.user_id
         if kwargs.get("update_fields") is not None:
             kwargs["update_fields"] = {
                 *kwargs["update_fields"],
                 "public_id",
                 "callsign",
+                "first_name",
+                "last_name",
+                "rank",
                 "is_owner",
             }
         super().save(*args, **kwargs)

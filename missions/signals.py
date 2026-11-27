@@ -21,13 +21,22 @@ def end_owned_missions(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender=User, dispatch_uid="missions_sync_member_callsign")
-def sync_member_callsign(sender, instance, created, **kwargs):
-    """Member rows carry the user's callsign for sync; keep them current."""
+def sync_member_identity(sender, instance, created, **kwargs):
+    """Member rows carry the user's callsign, names and rank for sync; keep them current."""
     if created:
         return
-    MissionMember.objects.filter(user=instance).exclude(
-        callsign=instance.preferred_callsign
-    ).update(callsign=instance.preferred_callsign)
+    callsign = instance.preferred_callsign
+    MissionMember.objects.filter(user=instance).filter(
+        ~Q(callsign=callsign)
+        | ~Q(first_name=instance.first_name)
+        | ~Q(last_name=instance.last_name)
+        | ~Q(rank=instance.rank)
+    ).update(
+        callsign=callsign,
+        first_name=instance.first_name,
+        last_name=instance.last_name,
+        rank=instance.rank,
+    )
 
 
 @receiver(pre_delete, sender=User, dispatch_uid="missions_log_account_deleted")
