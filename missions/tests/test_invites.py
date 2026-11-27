@@ -6,7 +6,7 @@ from django.utils import timezone
 from core.models import SiteSettings
 from missions.models import Mission, MissionInvite, MissionMember
 
-from .conftest import client_for, make_mission, make_user
+from .conftest import client_for, leave, make_mission, make_user
 
 pytestmark = pytest.mark.django_db
 
@@ -164,6 +164,34 @@ def test_inviter_list_has_no_invitee_names():
     row = response.json()[0]
     assert not [k for k in row["invited_user"] if k in ("first_name", "last_name", "rank")]
     assert "Jane" not in response.content.decode()
+
+
+def test_mission_invites_list_has_no_inviter_names():
+    owner, me = make_user("o@x.com"), make_user("me@x.com")
+    owner.first_name, owner.last_name, owner.rank = "John", "Smith", "SGT"
+    owner.save()
+    mission = make_mission(owner)
+    make_invite(mission, me, owner)
+    response = client_for(owner).get(invite_url(mission))
+    row = response.json()[0]
+    assert not [k for k in row if k.startswith("invited_by_") and k != "invited_by_callsign"]
+    assert "John" not in response.content.decode()
+
+
+def test_departed_inviter_name_does_not_reach_the_mission():
+    owner, member, other = make_user("o@x.com"), make_user("m@x.com"), make_user("t@x.com")
+    member.first_name, member.last_name, member.rank = "Zelda", "Quartz", "MAJ"
+    member.save()
+    mission = make_mission(owner, members=[member])
+    Mission.objects.filter(pk=mission.pk).update(members_can_invite=True)
+    created = invite(client_for(member), mission, other.public_id)
+    assert created.status_code == 201
+    assert "Zelda" not in created.content.decode()
+    assert leave(member, mission).status_code == 204
+    response = client_for(owner).get(invite_url(mission))
+    assert response.status_code == 200
+    assert "Zelda" not in response.content.decode()
+    assert "Quartz" not in response.content.decode()
 
 
 def test_accept_joins_mission():

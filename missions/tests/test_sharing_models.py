@@ -74,3 +74,14 @@ def test_name_and_rank_change_updates_every_member_row():
     other.save()
     rows = MissionMember.objects.filter(user=other)
     assert {(r.first_name, r.last_name, r.rank) for r in rows} == {("Jane", "Doe", "CPT")}
+
+
+def test_rank_only_change_updates_every_member_row():
+    owner, other = make_user("a@example.com"), make_user("b@example.com")
+    make_mission(owner, members=[other], name="One")
+    make_mission(owner, members=[other], name="Two")
+    other.rank = "LT"
+    other.save()
+    rows = MissionMember.objects.filter(user=other)
+    assert rows.count() == 2
+    assert {row.rank for row in rows} == {"LT"}

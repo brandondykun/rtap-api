@@ -27,13 +27,6 @@ class InviteSerializer(serializers.ModelSerializer):
     invited_by_callsign = serializers.CharField(
         source="invited_by.preferred_callsign", read_only=True, default=""
     )
-    invited_by_first_name = serializers.CharField(
-        source="invited_by.first_name", read_only=True, default=""
-    )
-    invited_by_last_name = serializers.CharField(
-        source="invited_by.last_name", read_only=True, default=""
-    )
-    invited_by_rank = serializers.CharField(source="invited_by.rank", read_only=True, default="")
 
     class Meta:
         model = MissionInvite
@@ -43,10 +36,30 @@ class InviteSerializer(serializers.ModelSerializer):
             "invited_user",
             "invited_by",
             "invited_by_callsign",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+@extend_schema_serializer(component_name="ReceivedInvite")
+class ReceivedInviteSerializer(InviteSerializer):
+    """An invite as its invitee sees it. Only here does the inviter's name and rank travel, so it
+    never reaches a mission's phones through an invite that outlives the inviter."""
+
+    invited_by_first_name = serializers.CharField(
+        source="invited_by.first_name", read_only=True, default=""
+    )
+    invited_by_last_name = serializers.CharField(
+        source="invited_by.last_name", read_only=True, default=""
+    )
+    invited_by_rank = serializers.CharField(source="invited_by.rank", read_only=True, default="")
+
+    class Meta(InviteSerializer.Meta):
+        fields = [
+            *InviteSerializer.Meta.fields,
             "invited_by_first_name",
             "invited_by_last_name",
             "invited_by_rank",
-            "created_at",
         ]
         read_only_fields = fields
 

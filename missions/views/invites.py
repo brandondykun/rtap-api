@@ -28,6 +28,7 @@ from missions.serializers import (
     InviteAcceptedSerializer,
     InviteCreateSerializer,
     InviteSerializer,
+    ReceivedInviteSerializer,
 )
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
@@ -189,7 +190,7 @@ class MyInvitesView(APIView):
             " mission's name and who sent each one. Doesn't need a subscription, so someone"
             " without one still sees the invite."
         ),
-        responses={200: InviteSerializer(many=True), **error_responses(401, 403)},
+        responses={200: ReceivedInviteSerializer(many=True), **error_responses(401, 403)},
     )
     def get(self, request):
         invites = (
@@ -197,7 +198,7 @@ class MyInvitesView(APIView):
             .filter(invited_user=request.user, mission__deleted_at__isnull=True)
             .order_by("created_at")
         )
-        return Response(InviteSerializer(invites, many=True).data)
+        return Response(ReceivedInviteSerializer(invites, many=True).data)
 
 
 class InviteAcceptView(APIView):

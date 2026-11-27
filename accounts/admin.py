@@ -191,7 +191,7 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         "last_name",
         "rank",
     )
-    search_help_text = "Email, public ID (with or without the dash) or callsign"
+    search_help_text = "Email, public ID (with or without the dash), callsign, name or rank"
     list_filter = (
         EmailConfirmedFilter,
         "is_active",
