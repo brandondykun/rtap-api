@@ -10,3 +10,4 @@ staticfiles/
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 .jwt-dev-key.pem
+.dev-data/

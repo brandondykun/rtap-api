@@ -25,7 +25,7 @@ Locally, run Django commands against Postgres through `docker compose exec web .
 ## Layout
 
 - `config/` — settings, root URLs, WSGI/ASGI. Every setting that differs between environments comes from an env var.
-- `accounts/` — users (email + public ID), RS256 JWT auth with refresh sessions, email codes, account deletion, lookup, and the unfold admin hub.
+- `accounts/` — users (email + public ID), RS256 JWT auth with refresh sessions, email codes, account deletion, lookup, the unfold admin hub, and the local-only `dev_accounts save` / `load` (accounts kept across a database wipe, in the git-ignored `.dev-data/accounts.json`).
 - `core/` — shared pieces (health check, base models and permissions) and the site settings (`SiteSettings`: sharing switch, seat and upload limits, throttle rates; edited in the admin, cached 30 seconds).
 - `missions/` — shared missions: map data, invites, members and departures, the sync upload endpoint (`/api/v1/sync/upload/`), the mission event log, the read-only admin and the local-only `reset_dev_data` command. Upload responses: 200 with any operations `set_aside`; 413 `batch_too_large` means split and resend; 422 means the batch was refused and stored (`RefusedUpload`); 422 `mission_departing` means copy the mission locally first, then acknowledge the departure.
 - `subscriptions/` — `Subscription` (plan `team`, source admin or dev, start and expiry), `active_subscription` / `require_subscription` (403 `subscription_required`), the `subscription` field on `/me/`, and the development-only test grant `POST` / `DELETE /api/v1/subscriptions/test/` (on until turned off; 404 unless `SUBSCRIPTION_TEST_GRANTS`).
