@@ -143,6 +143,29 @@ def test_my_invites_lists_only_mine():
     assert len(client_for(owner).get(invite_url(mission)).json()) == 2
 
 
+def test_invitee_sees_inviter_name_and_rank():
+    owner, me = make_user("o@x.com"), make_user("me@x.com")
+    owner.first_name, owner.last_name, owner.rank = "John", "Smith", "SGT"
+    owner.save()
+    make_invite(make_mission(owner), me, owner)
+    row = client_for(me).get("/api/v1/invites/").json()[0]
+    assert row["invited_by_rank"] == "SGT"
+    assert row["invited_by_first_name"] == "John"
+    assert row["invited_by_last_name"] == "Smith"
+
+
+def test_inviter_list_has_no_invitee_names():
+    owner, me = make_user("o@x.com"), make_user("me@x.com")
+    me.first_name, me.last_name, me.rank = "Jane", "Doe", "CPL"
+    me.save()
+    mission = make_mission(owner)
+    make_invite(mission, me, owner)
+    response = client_for(owner).get(invite_url(mission))
+    row = response.json()[0]
+    assert not [k for k in row["invited_user"] if k in ("first_name", "last_name", "rank")]
+    assert "Jane" not in response.content.decode()
+
+
 def test_accept_joins_mission():
     owner, me, other = make_user("o@x.com"), make_user("me@x.com"), make_user("t@x.com")
     mission = make_mission(owner)

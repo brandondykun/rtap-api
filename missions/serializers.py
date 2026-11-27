@@ -27,6 +27,13 @@ class InviteSerializer(serializers.ModelSerializer):
     invited_by_callsign = serializers.CharField(
         source="invited_by.preferred_callsign", read_only=True, default=""
     )
+    invited_by_first_name = serializers.CharField(
+        source="invited_by.first_name", read_only=True, default=""
+    )
+    invited_by_last_name = serializers.CharField(
+        source="invited_by.last_name", read_only=True, default=""
+    )
+    invited_by_rank = serializers.CharField(source="invited_by.rank", read_only=True, default="")
 
     class Meta:
         model = MissionInvite
@@ -36,6 +43,9 @@ class InviteSerializer(serializers.ModelSerializer):
             "invited_user",
             "invited_by",
             "invited_by_callsign",
+            "invited_by_first_name",
+            "invited_by_last_name",
+            "invited_by_rank",
             "created_at",
         ]
         read_only_fields = fields
@@ -66,10 +76,13 @@ class MissionJoinRequestSerializer(serializers.ModelSerializer):
 
     public_id = serializers.CharField(source="user.public_id", read_only=True)
     callsign = serializers.CharField(source="user.preferred_callsign", read_only=True)
+    first_name = serializers.CharField(source="user.first_name", read_only=True)
+    last_name = serializers.CharField(source="user.last_name", read_only=True)
+    rank = serializers.CharField(source="user.rank", read_only=True)
 
     class Meta:
         model = MissionJoinRequest
-        fields = ["id", "public_id", "callsign", "created_at"]
+        fields = ["id", "public_id", "callsign", "first_name", "last_name", "rank", "created_at"]
         read_only_fields = fields
 
 

@@ -205,8 +205,26 @@ def test_approvers_list_pending_oldest_first():
         assert response.status_code == 200
         rows = response.json()
         assert [row["id"] for row in rows] == [str(first.id), str(second.id)]
-        assert set(rows[0]) == {"id", "public_id", "callsign", "created_at"}
+        assert set(rows[0]) == {
+            "id",
+            "public_id",
+            "callsign",
+            "first_name",
+            "last_name",
+            "rank",
+            "created_at",
+        }
         assert (rows[0]["public_id"], rows[0]["callsign"]) == (a.public_id, "A")
+
+
+def test_approvers_see_requester_name_and_rank():
+    owner, user = make_user("o@x.com"), make_user("u@x.com")
+    user.first_name, user.last_name, user.rank = "Jane", "Doe", "CPL"
+    user.save()
+    mission = make_mission(owner)
+    assert request_join(user, mission).status_code == 201
+    rows = client_for(owner).get(pending_url(mission)).json()
+    assert [(r["first_name"], r["last_name"], r["rank"]) for r in rows] == [("Jane", "Doe", "CPL")]
 
 
 def test_requests_hidden_from_member_when_switch_off():
