@@ -157,6 +157,33 @@ To start over with the fixtures on a phone: reset the server, then on the phone 
 install, Dev → Reset to fixtures (signed out), sign in and add the device's missions. With the
 test subscription on, they upload; other phones signed in to the account download them.
 
+### Keeping accounts across a wipe (local only)
+
+`dev_accounts save` writes every account to `.dev-data/accounts.json` (git-ignored: it holds
+emails and password hashes): ids, public IDs, passwords, callsigns, admin flags, subscriptions,
+sign-in sessions and agreed Terms (matched by version, since a fresh database gives the documents
+new ids). `dev_accounts load` puts them back, skipping any email already on the server. Both refuse
+unless `DJANGO_DEBUG` is on.
+
+```sh
+scripts/save-dev-accounts.sh   # after creating or changing accounts
+scripts/load-dev-accounts.sh   # after a wipe; waits for the migrations on a fresh database
+```
+
+Which you need depends on how much you wipe. Run the server steps back to back: a phone that
+reaches the server while its account is gone is signed out.
+
+- **Missions only:** `scripts/reset-dev-data.sh`. Accounts stay, so nothing to reload. Phones that
+  sync receive the deletions.
+- **Missions and accounts:** `scripts/save-dev-accounts.sh` (if accounts changed),
+  `scripts/reset-dev-data.sh --accounts`, `scripts/load-dev-accounts.sh`. Staff accounts are never
+  deleted, so load skips them.
+- **The whole database** (the `pgdata` volume, which also holds PowerSync's storage):
+  `scripts/save-dev-accounts.sh`, wipe and `docker compose up`, then `scripts/load-dev-accounts.sh`.
+  The dev signing key is a file in this folder, so it survives and restored sessions stay valid. On
+  each phone, Dev → Fresh install so it doesn't keep missions the server no longer has, then sign
+  in with the same email and password.
+
 ## Database backups and point-in-time restore
 
 The managed Postgres cluster holds every mission, so know how to get it back before you need to. DigitalOcean takes a
