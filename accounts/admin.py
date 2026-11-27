@@ -390,6 +390,13 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         delete_selected_except_self.allowed_permissions = delete_selected.allowed_permissions
         return delete_selected_except_self
 
+    def get_deleted_objects(self, objs, request):
+        """Deleting an account takes its sessions, codes and the rest with it (lifecycle.purge).
+        Those are read-only in their own admins, which would otherwise block the delete even for
+        a superuser: the permission to delete the account is the one that counts."""
+        deleted, counts, _perms_needed, protected = super().get_deleted_objects(objs, request)
+        return deleted, counts, set(), protected
+
     def delete_model(self, request, obj):
         lifecycle.purge(obj)
 

@@ -339,6 +339,38 @@ def bulk_delete(client, *users):
     )
 
 
+def test_bulk_delete_of_users_with_email_codes(admin_client, user):
+    """Email codes are read-only in the admin, but they go with their account.
+
+    They don't block deleting it."""
+    issue_code(user, EmailCode.Purpose.CONFIRM_EMAIL)
+    resp = run_bulk_action(admin_client, "delete_selected", user)
+    assert resp.status_code == 200
+    assert not resp.context["perms_lacking"]
+    resp = bulk_delete(admin_client, user)
+    assert resp.status_code == 200
+    assert not User.objects.filter(pk=user.pk).exists()
+    assert not EmailCode.objects.filter(user_id=user.pk).exists()
+
+
+def test_standard_delete_of_user_with_email_codes(admin_client, user):
+    issue_code(user, EmailCode.Purpose.CONFIRM_EMAIL)
+    page = admin_client.get(reverse("admin:accounts_user_delete", args=[user.pk]))
+    assert not page.context["perms_lacking"]
+    resp = admin_client.post(reverse("admin:accounts_user_delete", args=[user.pk]), {"post": "yes"})
+    assert resp.status_code == 302
+    assert not User.objects.filter(pk=user.pk).exists()
+
+
+def test_email_codes_stay_read_only(admin_client, user):
+    issue_code(user, EmailCode.Purpose.CONFIRM_EMAIL)
+    code = EmailCode.objects.get(user=user)
+    delete_url = reverse("admin:accounts_emailcode_delete", args=[code.pk])
+    resp = admin_client.post(delete_url, {"post": "yes"})
+    assert resp.status_code == 403
+    assert EmailCode.objects.filter(pk=code.pk).exists()
+
+
 def test_bulk_delete_skips_own_account(admin_client, superuser, user):
     resp = bulk_delete(admin_client, superuser, user)
     assert resp.status_code == 200
