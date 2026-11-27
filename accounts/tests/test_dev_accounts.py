@@ -22,6 +22,7 @@ def test_save_then_load_puts_accounts_back_as_they_were(tmp_path, user):
     file = tmp_path / "accounts.json"
     admin = User.objects.create_superuser("admin@example.com", PASSWORD)
     user.preferred_callsign = "VIPER"
+    user.first_name, user.last_name, user.rank = "John", "Smith", "SGT"
     user.save()
     subscribe(user)
     session = Session.objects.create(user=user, device_label="iPhone", generation=3)
@@ -41,6 +42,7 @@ def test_save_then_load_puts_accounts_back_as_they_were(tmp_path, user):
     assert after == before
     back = User.objects.get(pk=user.pk)
     assert back.preferred_callsign == "VIPER"
+    assert (back.first_name, back.last_name, back.rank) == ("John", "Smith", "SGT")
     assert back.check_password(PASSWORD)
     assert User.objects.get(pk=admin.pk).is_superuser
     assert Subscription.objects.filter(user=back).count() == 1

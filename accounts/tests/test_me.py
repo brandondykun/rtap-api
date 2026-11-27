@@ -1,3 +1,4 @@
+import pytest
 from django.urls import reverse
 
 
@@ -43,3 +44,49 @@ def test_patch_read_only_fields_ignored(auth_client, user):
 def test_me_requires_auth(api_client, db):
     assert api_client.get(reverse("me")).status_code == 401
     assert api_client.patch(reverse("me"), {}, format="json").status_code == 401
+
+
+def test_patch_names_and_rank_trimmed(auth_client, user):
+    resp = auth_client.patch(
+        reverse("me"),
+        {"first_name": " John ", "last_name": "Smith", "rank": " Lt Cmdr "},
+        format="json",
+    )
+    assert resp.status_code == 200
+    assert (resp.data["first_name"], resp.data["last_name"], resp.data["rank"]) == (
+        "John",
+        "Smith",
+        "Lt Cmdr",
+    )
+
+
+def test_patch_whitespace_clears(auth_client, user):
+    user.rank = "SGT"
+    user.save()
+    resp = auth_client.patch(reverse("me"), {"rank": "   "}, format="json")
+    assert resp.status_code == 200
+    assert resp.data["rank"] == ""
+
+
+def test_patch_one_field_leaves_the_others(auth_client, user):
+    user.first_name, user.last_name, user.rank = "John", "Smith", "SGT"
+    user.save()
+    auth_client.patch(reverse("me"), {"preferred_callsign": "ALPHA"}, format="json")
+    auth_client.patch(reverse("me"), {"rank": "SSG"}, format="json")
+    user.refresh_from_db()
+    assert (user.first_name, user.last_name, user.rank) == ("John", "Smith", "SSG")
+
+
+@pytest.mark.parametrize(
+    "field,limit,label",
+    [("rank", 24, "Rank"), ("first_name", 40, "First name"), ("last_name", 40, "Last name")],
+)
+def test_patch_too_long(auth_client, field, limit, label):
+    resp = auth_client.patch(reverse("me"), {field: "x" * (limit + 1)}, format="json")
+    assert resp.status_code == 400
+    assert f"{label} can be up to {limit} characters." in str(resp.data)
+
+
+def test_get_me_has_blank_names_by_default(auth_client):
+    data = auth_client.get(reverse("me")).data
+    assert (data["first_name"], data["last_name"], data["rank"]) == ("", "", "")

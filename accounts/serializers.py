@@ -18,12 +18,24 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
+        extra_kwargs = {
+            "first_name": {
+                "error_messages": {"max_length": "First name can be up to 40 characters."}
+            },
+            "last_name": {
+                "error_messages": {"max_length": "Last name can be up to 40 characters."}
+            },
+            "rank": {"error_messages": {"max_length": "Rank can be up to 24 characters."}},
+        }
         fields = [
             "id",
             "email",
             "email_confirmed",
             "public_id",
             "preferred_callsign",
+            "first_name",
+            "last_name",
+            "rank",
             "date_joined",
             "subscription",
             "subscription_ended_at",

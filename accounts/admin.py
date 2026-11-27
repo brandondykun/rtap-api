@@ -183,7 +183,14 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         "date_joined",
     )
     list_display_links = ("email",)
-    search_fields = ("email", "public_id", "preferred_callsign")
+    search_fields = (
+        "email",
+        "public_id",
+        "preferred_callsign",
+        "first_name",
+        "last_name",
+        "rank",
+    )
     search_help_text = "Email, public ID (with or without the dash) or callsign"
     list_filter = (
         EmailConfirmedFilter,
@@ -212,6 +219,9 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
                     "email",
                     "public_id",
                     "preferred_callsign",
+                    "first_name",
+                    "last_name",
+                    "rank",
                     "email_confirmed_at",
                     "date_joined",
                 ),
