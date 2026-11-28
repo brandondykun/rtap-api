@@ -517,7 +517,6 @@ def drive_member_force_removed(owner, member, other, mission):
     return _remove(owner, member, mission, force=True)
 
 
-
 def drive_member_callsign_changed(owner, member, other, mission):
     member.preferred_callsign = "VIPER"
     member.save()
@@ -774,8 +773,10 @@ def test_event_stores_the_actor_callsign_at_the_time():
     owner.save()
 
     assert MissionEvent.objects.get(subject="map_item").actor_callsign == "VIPER 1"
-    [_renamed, event] = ok_events(client, mission)
+    [renamed, event] = ok_events(client, mission)
     assert (event["subject"], event["actor_callsign"]) == ("map_item", "VIPER 1")
+    # The rename is logged by the callsign shown in the mission after it.
+    assert (renamed["action"], renamed["actor_callsign"]) == ("callsign_changed", "VIPER 2")
 
 
 def ok_events(client, mission):
@@ -994,11 +995,15 @@ def test_an_update_names_the_row_as_it_was_before_the_change():
     ]
 
 
-def test_a_callsign_change_is_logged_in_each_active_mission_with_the_old_and_new_callsign():
+def test_a_callsign_change_is_logged_where_the_shown_callsign_changes_with_the_old_and_new():
     # Every event keeps the callsign of its time: this one links the old callsign's rows to the
-    # new one's.
+    # new one's. A mission where they set their own callsign shows no change, so logs nothing.
     owner, member = make_user("o@x.com", callsign="RAVEN"), make_user("m@x.com", callsign="HAWK")
     first, second = make_mission(owner, members=[member]), make_mission(owner, members=[member])
+    own = make_mission(owner, members=[member])
+    row = MissionMember.objects.get(mission=own, user=member)
+    row.mission_callsign = "GHOST"
+    row.save()
     mark = last_id()
     member.preferred_callsign = "VIPER"
     member.save()
@@ -1016,7 +1021,7 @@ def test_a_callsign_change_is_logged_in_each_active_mission_with_the_old_and_new
         assert (e.fields, e.values) == (["callsign"], {"callsign": "VIPER"})
 
 
-def test_no_callsign_event_without_a_new_callsign_or_outside_active_missions():
+def test_no_callsign_event_without_a_new_shown_callsign_or_outside_active_missions():
     owner, member = make_user("o@x.com"), make_user("m@x.com", callsign="HAWK")
     mission = make_mission(owner, members=[member])
     mark = last_id()
@@ -1031,3 +1036,17 @@ def test_no_callsign_event_without_a_new_callsign_or_outside_active_missions():
     member.preferred_callsign = "VIPER"
     member.save()
     assert new_events(mark) == []
+    # The departing row still shows the account's, ready for a rejoin.
+    assert MissionMember.objects.get(mission=mission, user=member).callsign == "VIPER"
+    # Taken by another active member: the mission keeps the old one (note kept), and logs nothing.
+    MissionMember.objects.filter(mission=mission, user=member).update(
+        state=MissionMember.State.ACTIVE
+    )
+    owner.preferred_callsign = "KITE"
+    owner.save()
+    mark = last_id()
+    member.preferred_callsign = "KITE"
+    member.save()
+    assert new_events(mark) == []
+    row = MissionMember.objects.get(mission=mission, user=member)
+    assert (row.callsign, row.callsign_note) == ("VIPER", "kept")

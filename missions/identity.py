@@ -35,3 +35,75 @@ def numbered(base: str, taken: set[str]) -> str:
         if candidate not in taken:
             return candidate
         n += 1
+
+
+def settle_join(member) -> None:
+    """Give a member who just became active a callsign no other active member shows.
+
+    A callsign they set themselves (no note) is kept if free, else numbered from it; otherwise
+    the account's is used, numbered if taken. Call with the mission locked, before `joined` is
+    logged (it carries the result). Logs nothing."""
+    taken = taken_callsigns(member.mission, excluding_user=member.user)
+    if member.mission_callsign and not member.callsign_note:
+        base = member.mission_callsign
+        keep = base
+    else:
+        base = member.user.preferred_callsign
+        keep = ""
+    if base and base in taken:
+        member.mission_callsign, member.callsign_note = numbered(base, taken), NUMBERED
+    else:
+        member.mission_callsign, member.callsign_note = keep, ""
+    member.save(update_fields=["mission_callsign", "callsign_note"])
+
+
+def follow_account(user, old_callsign: str) -> None:
+    """The account callsign changed from `old_callsign`: carry it into each live mission the
+    user is active in, where it doesn't clash, logging `callsign_changed` where what the mission
+    shows changes. Rows elsewhere (departing, deleted missions) just show the account's."""
+    from django.db import transaction
+
+    from . import events
+    from .lifecycle import _lock
+    from .models import MissionMember
+
+    new = user.preferred_callsign
+    if new == old_callsign:
+        return
+    with transaction.atomic():
+        MissionMember.objects.filter(user=user, mission_callsign="").exclude(
+            state=MissionMember.State.ACTIVE, mission__deleted_at__isnull=True
+        ).exclude(callsign=new).update(callsign=new)
+        mission_ids = sorted(
+            MissionMember.objects.filter(
+                user=user, state=MissionMember.State.ACTIVE, mission__deleted_at__isnull=True
+            ).values_list("mission_id", flat=True)
+        )
+        for mission_id in mission_ids:
+            mission = _lock(mission_id)
+            member = (
+                MissionMember.objects.filter(
+                    mission=mission, user=user, state=MissionMember.State.ACTIVE
+                )
+                .select_related("user", "mission")
+                .first()
+            )
+            if mission is None or mission.deleted_at is not None or member is None:
+                continue
+            member.user = user
+            if member.mission_callsign and not member.callsign_note:
+                continue  # set by them: never changes with the account
+            before = member.callsign
+            taken = taken_callsigns(mission, excluding_user=user)
+            if not new or new not in taken:
+                member.mission_callsign, member.callsign_note = "", ""
+            elif member.callsign_note or not before:
+                # Automatic, or nothing to keep: numbered from the new one.
+                member.mission_callsign, member.callsign_note = numbered(new, taken), NUMBERED
+            else:
+                member.mission_callsign, member.callsign_note = before, KEPT
+            member.save(update_fields=["mission_callsign", "callsign_note"])
+            # A first callsign (none shown before) isn't a change, as before.
+            if before and member.callsign != before:
+                note = NUMBERED if member.callsign_note == NUMBERED else ""
+                events.record_callsign_changed(mission, user, before, member.callsign, note=note)

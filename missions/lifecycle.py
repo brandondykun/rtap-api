@@ -122,15 +122,18 @@ def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
         locked = _lock(mission.pk)
         if locked is None:
             return False
-        deleted, _ = MissionMember.objects.filter(
+        membership = MissionMember.objects.filter(
             mission=locked, user=user, state=MissionMember.State.ACTIVE
-        ).delete()
-        if deleted:
-            events.record_member(locked, user, user, events.LEFT)
-            record_departure(
-                locked, user, MissionDeparture.Reason.LEFT, token=token, keep_copy=keep_copy
-            )
-        return bool(deleted)
+        ).first()
+        if membership is None:
+            return False
+        # Logged while the row is there, so it names them by their callsign in this mission.
+        events.record_member(locked, user, user, events.LEFT)
+        membership.delete()
+        record_departure(
+            locked, user, MissionDeparture.Reason.LEFT, token=token, keep_copy=keep_copy
+        )
+        return True
 
 
 def acknowledge_departure(user, mission_id) -> None:

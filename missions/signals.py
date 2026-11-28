@@ -3,12 +3,12 @@ from contextvars import ContextVar
 from types import MappingProxyType
 
 from django.db.models import Q
-from django.db.models.signals import post_delete, post_save, pre_delete
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from accounts.models import User
 
-from . import deleted_rows, events
+from . import deleted_rows, events, identity
 from .lifecycle import end_mission, has_recent_departures
 from .models import MapItemOverlay, MapItemOverlayAlias, Mission, MissionInvite, MissionMember
 
@@ -20,35 +20,38 @@ def end_owned_missions(sender, instance, **kwargs):
         end_mission(mission, instance.public_id)
 
 
+@receiver(pre_save, sender=User, dispatch_uid="missions_note_account_callsign")
+def note_account_callsign(sender, instance, **kwargs):
+    """Remember the stored account callsign, so the save can tell whether it changed."""
+    update_fields = kwargs.get("update_fields")
+    skip = not instance.pk or (
+        update_fields is not None and "preferred_callsign" not in update_fields
+    )
+    instance._callsign_before_save = (
+        None
+        if skip
+        else User.objects.filter(pk=instance.pk)
+        .values_list("preferred_callsign", flat=True)
+        .first()
+    )
+
+
 @receiver(post_save, sender=User, dispatch_uid="missions_sync_member_callsign")
 def sync_member_identity(sender, instance, created, **kwargs):
-    """Member rows carry the user's callsign, names and rank for sync; keep them current, and log
-    a callsign change in each mission they're active in."""
+    """Member rows carry the user's names, and their rank unless the mission has its own, for
+    sync; a new account callsign follows into each mission where it doesn't clash
+    (`identity.follow_account`, which logs it where what the mission shows changes)."""
     if created:
         return
-    callsign = instance.preferred_callsign
-    # A new callsign is logged in each live mission they're active in, before the rows take it.
-    renamed = (
-        MissionMember.objects.filter(
-            user=instance, state=MissionMember.State.ACTIVE, mission__deleted_at__isnull=True
-        )
-        .exclude(callsign=callsign)
-        .exclude(callsign="")
-        .select_related("mission")
-    )
-    for member in renamed:
-        events.record_callsign_changed(member.mission, instance, member.callsign)
     MissionMember.objects.filter(user=instance).filter(
-        ~Q(callsign=callsign)
-        | ~Q(first_name=instance.first_name)
-        | ~Q(last_name=instance.last_name)
-        | ~Q(rank=instance.rank)
-    ).update(
-        callsign=callsign,
-        first_name=instance.first_name,
-        last_name=instance.last_name,
-        rank=instance.rank,
+        ~Q(first_name=instance.first_name) | ~Q(last_name=instance.last_name)
+    ).update(first_name=instance.first_name, last_name=instance.last_name)
+    MissionMember.objects.filter(user=instance, mission_rank="").exclude(rank=instance.rank).update(
+        rank=instance.rank
     )
+    old = getattr(instance, "_callsign_before_save", None)
+    if old is not None:
+        identity.follow_account(instance, old)
 
 
 @receiver(pre_delete, sender=User, dispatch_uid="missions_log_account_deleted")

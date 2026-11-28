@@ -6,7 +6,8 @@ update logs exactly the columns written (none -> no event), a delete logs a snap
 before the row goes.
 
 Conventions:
-- `actor_public_id`: the acting user's public ID; `actor_callsign` is their callsign at the time.
+- `actor_public_id`: the acting user's public ID; `actor_callsign` is the callsign they showed
+  in that mission at the time (their member row's; the account's if they have no row).
 - `subject_name`: the row's name at the time; for an `updated` event, before the change (a
   rename's new name is in `values`).
 - `occurred_at`: an upload operation's edit time (ms), except a `created` event, dated when the
@@ -19,9 +20,12 @@ Conventions:
 - `member` events: `subject_id` is the member's public ID (stable across re-joins, and still
   meaningful after a force removal deletes the row); `target_public_id` is that member too,
   including `joined`/`left`/`account_deleted` where they are also the actor.
-- `member`/`callsign_changed`: in each mission where the user is an active member, when their
-  callsign changes (every event keeps the callsign of its time, so this links the two).
-  `subject_name` is the old callsign; `fields` `["callsign"]` and `values` `{"callsign": new}`.
+- `member` events' `subject_name` is the callsign the member shows in that mission.
+- `member`/`callsign_changed`: whenever the callsign a mission shows for an active member
+  changes, from any cause (not a new member's first one: `joined` carries it). Every event keeps
+  the callsign of its time, so this links the two. `subject_name` is the old callsign; `fields`
+  `["callsign"]` and `values` `{"callsign": new}`, plus `"note": "numbered"` when it was
+  numbered automatically (the member is still the actor).
 - An account purge logs `member`/`account_deleted` for each active membership of a mission the
   user doesn't own (owned missions log `mission`/`deleted`) and `invite`/`cancelled` for every
   pending invite to or from them, with the purged user as actor.
@@ -37,7 +41,7 @@ from django.utils import timezone
 
 from accounts.models import User
 
-from .models import Mission, MissionEvent
+from .models import Mission, MissionEvent, MissionMember
 
 MISSION = "mission"
 MAP_ITEM = "map_item"
@@ -102,6 +106,27 @@ def snapshot(row, columns) -> dict:
     return values
 
 
+def shown_in(mission: Mission, public_id: str, account_callsign: str | None = None) -> str:
+    """The callsign `public_id` shows in `mission` (their member row's), else the account's."""
+    if not public_id:
+        return ""
+    shown = (
+        MissionMember.objects.filter(mission_id=mission.pk, user__public_id=public_id)
+        .values_list("callsign", flat=True)
+        .first()
+    )
+    if shown is not None:
+        return shown
+    if account_callsign is not None:
+        return account_callsign
+    return (
+        User.objects.filter(public_id=public_id)
+        .values_list("preferred_callsign", flat=True)
+        .first()
+        or ""
+    )
+
+
 def record(
     mission: Mission,
     actor: User | str | None,
@@ -119,15 +144,11 @@ def record(
 ) -> None:
     """Append one event. Call inside the transaction that makes the change."""
     if isinstance(actor, User):
-        actor_public_id, actor_callsign = actor.public_id, actor.preferred_callsign
+        actor_public_id = actor.public_id
+        actor_callsign = shown_in(mission, actor_public_id, actor.preferred_callsign)
     else:
         actor_public_id = actor or ""
-        actor_callsign = (
-            User.objects.filter(public_id=actor_public_id)
-            .values_list("preferred_callsign", flat=True)
-            .first()
-            or ""
-        )
+        actor_callsign = shown_in(mission, actor_public_id)
     MissionEvent.objects.create(
         mission_id=mission.pk,
         actor_public_id=actor_public_id,
@@ -154,11 +175,16 @@ def record_member(mission, actor, member: User, action: str) -> None:
         action=action,
         occurred_at=now_ms(),
         target_public_id=member.public_id,
-        subject_name=member.preferred_callsign,
+        subject_name=shown_in(mission, member.public_id, member.preferred_callsign),
     )
 
 
-def record_callsign_changed(mission, user: User, old: str) -> None:
+def record_callsign_changed(mission, user: User, old: str, new: str, note: str = "") -> None:
+    """What `mission` shows for `user` changed from `old` to `new`; `note` names an automatic
+    change's reason ("numbered")."""
+    values = {"callsign": new}
+    if note:
+        values["note"] = note
     record(
         mission,
         user,
@@ -167,7 +193,7 @@ def record_callsign_changed(mission, user: User, old: str) -> None:
         action=CALLSIGN_CHANGED,
         occurred_at=now_ms(),
         fields=["callsign"],
-        values={"callsign": user.preferred_callsign},
+        values=values,
         target_public_id=user.public_id,
         subject_name=old,
     )
