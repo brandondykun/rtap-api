@@ -1,8 +1,11 @@
 import pytest
+from django.db import transaction
 
 from missions.identity import numbered, taken_callsigns
-from missions.models import MissionMember
-from missions.tests.conftest import make_mission, make_user
+from missions.lifecycle import _lock
+from missions.membership import join_mission
+from missions.models import MissionEvent, MissionInvite, MissionMember
+from missions.tests.conftest import client_for, make_mission, make_user
 
 pytestmark = pytest.mark.django_db
 
@@ -41,13 +44,6 @@ def test_taken_callsigns_counts_other_active_members_only():
 
 
 # --- Clashes, account changes and events ---------------------------------------------------
-
-from django.db import transaction  # noqa: E402
-
-from missions.lifecycle import _lock  # noqa: E402
-from missions.membership import join_mission  # noqa: E402
-from missions.models import MissionEvent, MissionInvite  # noqa: E402
-from missions.tests.conftest import client_for  # noqa: E402
 
 
 def row(mission, user):
@@ -337,3 +333,26 @@ def test_a_first_callsign_after_a_blank_one_is_not_logged_and_is_numbered_if_tak
     assert shown(row(a, m)) == ("KITE", "")
     assert shown(row(a, n)) == ("HAWK 2", "numbered")
     assert events_in(a, mark) == []
+
+
+def test_settling_never_numbers_into_a_callsign_a_later_member_already_shows():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    owner = make_user("o@x.com", callsign="HAWK")
+    m1, m2 = make_user("m1@x.com", callsign="HAWK"), make_user("m2@x.com", callsign="HAWK 2")
+    mission = make_mission(owner, members=[m1, m2])
+    start = timezone.now()
+    for minutes, user in enumerate((owner, m1, m2)):
+        MissionMember.objects.filter(user=user).update(joined_at=start + timedelta(minutes=minutes))
+    mark = last_event_id()
+    _settle_duplicates()
+    assert [shown(row(mission, u)) for u in (owner, m1, m2)] == [
+        ("HAWK", ""),
+        ("HAWK 3", "numbered"),
+        ("HAWK 2", ""),
+    ]
+    assert events_in(mission, mark) == [
+        ("callsign_changed", "HAWK", {"callsign": "HAWK 3", "note": "numbered"})
+    ]

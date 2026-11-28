@@ -50,12 +50,15 @@ def settle_duplicates(apps, schema_editor):
         members = MissionMember.objects.filter(mission_id=mission_id, state="active").order_by(
             "-is_owner", "joined_at", "pk"
         )
-        taken = set()
-        for pk, public_id, callsign in members.values_list("pk", "public_id", "callsign"):
+        rows = list(members.values_list("pk", "public_id", "callsign"))
+        # Every callsign shown counts as taken for numbering; `seen` decides who holds it first.
+        taken = {callsign for _, _, callsign in rows if callsign}
+        seen = set()
+        for pk, public_id, callsign in rows:
             if not callsign:
                 continue
-            if callsign not in taken:
-                taken.add(callsign)
+            if callsign not in seen:
+                seen.add(callsign)
                 continue
             new = _numbered(callsign, taken)
             taken.add(new)
