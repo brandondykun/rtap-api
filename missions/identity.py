@@ -37,6 +37,22 @@ def numbered(base: str, taken: set[str]) -> str:
         n += 1
 
 
+def set_callsign(member, mission_callsign: str, note: str) -> None:
+    """Sets the member's mission callsign and note, and when the note was set: kept while the same
+    note stands for the same callsign, now for a new one, cleared with the note. Doesn't save."""
+    from django.utils import timezone
+
+    same = note and note == member.callsign_note and mission_callsign == member.mission_callsign
+    member.mission_callsign, member.callsign_note = mission_callsign, note
+    if not note:
+        member.callsign_note_at = None
+    elif not same or member.callsign_note_at is None:
+        member.callsign_note_at = timezone.now()
+
+
+NOTE_FIELDS = ["mission_callsign", "callsign_note", "callsign_note_at"]
+
+
 def settle_join(member) -> None:
     """Give a member who just became active a callsign no other active member shows.
 
@@ -47,14 +63,14 @@ def settle_join(member) -> None:
     taken = taken_callsigns(member.mission, excluding_user=member.user)
     hand_set = member.mission_callsign and not member.callsign_note
     if hand_set and member.mission_callsign not in taken:
-        member.callsign_note = ""
+        set_callsign(member, member.mission_callsign, "")
     else:
         account = member.user.preferred_callsign
         if account and account in taken:
-            member.mission_callsign, member.callsign_note = numbered(account, taken), NUMBERED
+            set_callsign(member, numbered(account, taken), NUMBERED)
         else:
-            member.mission_callsign, member.callsign_note = "", ""
-    member.save(update_fields=["mission_callsign", "callsign_note"])
+            set_callsign(member, "", "")
+    member.save(update_fields=NOTE_FIELDS)
 
 
 def follow_account(user, old_callsign: str) -> None:
@@ -96,13 +112,13 @@ def follow_account(user, old_callsign: str) -> None:
             before = member.callsign
             taken = taken_callsigns(mission, excluding_user=user)
             if not new or new not in taken:
-                member.mission_callsign, member.callsign_note = "", ""
+                set_callsign(member, "", "")
             elif member.callsign_note or not before:
                 # Automatic, or nothing to keep: numbered from the new one.
-                member.mission_callsign, member.callsign_note = numbered(new, taken), NUMBERED
+                set_callsign(member, numbered(new, taken), NUMBERED)
             else:
-                member.mission_callsign, member.callsign_note = before, KEPT
-            member.save(update_fields=["mission_callsign", "callsign_note"])
+                set_callsign(member, before, KEPT)
+            member.save(update_fields=NOTE_FIELDS)
             # A first callsign (none shown before) isn't a change, as before.
             if before and member.callsign != before:
                 note = NUMBERED if member.callsign_note == NUMBERED else ""

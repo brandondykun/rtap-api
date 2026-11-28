@@ -8,7 +8,7 @@ from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
 from missions import events
-from missions.identity import taken_callsigns
+from missions.identity import set_callsign, taken_callsigns
 from missions.lifecycle import _lock
 from missions.models import MissionMember
 from missions.serializers import MissionIdentityRequestSerializer, MissionIdentitySerializer
@@ -52,8 +52,7 @@ class MissionIdentityView(APIView):
             before = member.callsign
             if "callsign" in data:
                 value = data["callsign"]
-                member.mission_callsign = "" if value == user.preferred_callsign else value
-                member.callsign_note = ""
+                set_callsign(member, "" if value == user.preferred_callsign else value, "")
                 shown = member.mission_callsign or user.preferred_callsign
                 if shown and shown in taken_callsigns(mission, excluding_user=user):
                     raise ApiError(

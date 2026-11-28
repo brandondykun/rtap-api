@@ -379,3 +379,42 @@ def test_settling_never_numbers_into_a_callsign_a_later_member_already_shows():
     assert events_in(mission, mark) == [
         ("callsign_changed", "HAWK", {"callsign": "HAWK 3", "note": "numbered"})
     ]
+
+
+# --- When a note was set (so a phone can tell old notes from new) ------------------------------
+
+
+def test_a_note_carries_when_it_was_set_and_loses_it_when_cleared():
+    owner = make_user("o@x.com", callsign="HAWK")
+    m, viper = make_user("m@x.com", callsign="HAWK"), make_user("v@x.com", callsign="VIPER")
+    mission = make_mission(owner)
+    accept_invite(mission, m)
+    numbered_row = row(mission, m)
+    assert numbered_row.callsign_note == "numbered"
+    assert numbered_row.callsign_note_at is not None
+    first = numbered_row.callsign_note_at
+
+    other = make_mission(owner, members=[m, viper])
+    rename(m, "VIPER")
+    kept = row(other, m)
+    assert kept.callsign_note == "kept"
+    assert kept.callsign_note_at is not None
+
+    rename(m, "KITE")
+    assert row(other, m).callsign_note == ""
+    assert row(other, m).callsign_note_at is None
+    assert row(mission, m).callsign_note == ""
+    assert row(mission, m).callsign_note_at is None
+    assert first is not None
+
+
+def test_a_hand_set_callsign_has_no_note_time():
+    owner, m = make_user("o@x.com", callsign="RAVEN"), make_user("m@x.com", callsign="HAWK")
+    mission = make_mission(owner)
+    accept_invite(mission, m)
+    res = client_for(m).patch(
+        f"/api/v1/missions/{mission.pk}/me/", {"callsign": "GHOST"}, format="json"
+    )
+    assert res.status_code == 200, res.json()
+    assert row(mission, m).callsign_note == ""
+    assert row(mission, m).callsign_note_at is None

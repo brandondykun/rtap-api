@@ -175,6 +175,9 @@ class MissionMember(models.Model):
     mission_callsign = models.CharField(max_length=16, blank=True, default="", db_default="")
     mission_rank = models.CharField(max_length=24, blank=True, default="", db_default="")
     callsign_note = models.CharField(max_length=16, blank=True, default="", db_default="")
+    # When the note was last set (null without one): a phone tells a note set while it had the
+    # mission from one set before it, and only tells the person about the first kind.
+    callsign_note_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "mission_members"
