@@ -53,3 +53,9 @@ def test_stream_syncs_the_join_code_to_members():
     # same people the join-code endpoint serves, as any request to join still needs a yes.
     columns = _one("FROM missions AS synced_missions").split(" FROM ")[0]
     assert "join_code" in columns
+
+
+def test_stream_syncs_the_member_s_mission_identity():
+    columns = _one("mission_members AS synced_mission_members").split(" FROM ")[0]
+    for c in ("mission_callsign", "mission_rank", "callsign_note"):
+        assert c in columns

@@ -1,6 +1,8 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 
+from accounts.identity import normalize_callsign
 from accounts.serializers import PublicUserSerializer
 
 from .models import MissionDeparture, MissionEvent, MissionInvite, MissionJoinRequest, MissionMember
@@ -207,3 +209,34 @@ class SyncTokenSerializer(serializers.Serializer):
     )
     endpoint = serializers.URLField(help_text="The PowerSync service to connect to.")
     limits = SyncLimitsSerializer(help_text="What one upload may hold; check before queueing.")
+
+
+class MissionIdentityRequestSerializer(serializers.Serializer):
+    callsign = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="The callsign for this mission only; '' goes back to the account's.",
+    )
+    rank = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=24,
+        error_messages={"max_length": "Rank can be up to 24 characters."},
+        help_text="The rank for this mission only; '' goes back to the account's.",
+    )
+
+    def validate_callsign(self, value: str) -> str:
+        try:
+            return normalize_callsign(value)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(error.messages) from None
+
+
+class MissionIdentitySerializer(serializers.Serializer):
+    callsign = serializers.CharField(help_text="What the mission shows.")
+    rank = serializers.CharField(help_text="What the mission shows.")
+    mission_callsign = serializers.CharField(
+        help_text="Set for this mission; '' follows the account."
+    )
+    mission_rank = serializers.CharField(help_text="Set for this mission; '' follows the account.")
+    callsign_note = serializers.CharField(help_text="'numbered' or 'kept' when set automatically.")
