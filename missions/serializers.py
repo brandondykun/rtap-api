@@ -211,6 +211,7 @@ class SyncTokenSerializer(serializers.Serializer):
     limits = SyncLimitsSerializer(help_text="What one upload may hold; check before queueing.")
 
 
+@extend_schema_serializer(component_name="MissionIdentityRequest")
 class MissionIdentityRequestSerializer(serializers.Serializer):
     callsign = serializers.CharField(
         required=False,
@@ -232,6 +233,7 @@ class MissionIdentityRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(error.messages) from None
 
 
+@extend_schema_serializer(component_name="MissionIdentity")
 class MissionIdentitySerializer(serializers.Serializer):
     callsign = serializers.CharField(help_text="What the mission shows.")
     rank = serializers.CharField(help_text="What the mission shows.")
