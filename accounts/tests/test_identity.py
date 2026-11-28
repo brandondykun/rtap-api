@@ -39,3 +39,7 @@ def test_normalize_callsign_rejects(raw):
     with pytest.raises(ValidationError) as exc:
         normalize_callsign(raw)
     assert exc.value.code == "invalid_callsign"
+
+
+def test_normalize_callsign_collapses_spaces():
+    assert normalize_callsign("  hawk   2 ") == "HAWK 2"

@@ -27,7 +27,7 @@ def normalize_public_id(raw: str) -> str | None:
 
 def normalize_callsign(raw: str) -> str:
     """Trim and uppercase a callsign; blank is allowed. Raises ValidationError if invalid."""
-    value = raw.strip().upper()
+    value = re.sub(r" {2,}", " ", raw.strip().upper())
     if value and not _CALLSIGN_RE.fullmatch(value):
         raise ValidationError(
             "Callsign must be 1-16 characters: letters, digits, spaces or hyphens, "

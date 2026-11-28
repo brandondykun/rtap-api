@@ -5,6 +5,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from .identity import shown_callsign, shown_rank
+
 # Shared tables mirror the device schema (map/src/lib/db/schema.ts): same table and column names.
 # Ids are client-generated UUIDs (no default); created_at/updated_at are client milliseconds;
 # created_by/updated_by hold a user's public_id, set by the server. field_times is server-only
@@ -168,6 +170,11 @@ class MissionMember(models.Model):
     last_name = models.CharField(max_length=40, blank=True, db_default="")
     rank = models.CharField(max_length=24, blank=True, db_default="")
     is_owner = models.BooleanField(default=False)
+    # What this member uses in this mission; blank means the account's. callsign and rank above
+    # hold what is shown (see missions.identity).
+    mission_callsign = models.CharField(max_length=16, blank=True, default="", db_default="")
+    mission_rank = models.CharField(max_length=24, blank=True, default="", db_default="")
+    callsign_note = models.CharField(max_length=16, blank=True, default="", db_default="")
 
     class Meta:
         db_table = "mission_members"
@@ -180,10 +187,10 @@ class MissionMember(models.Model):
 
     def save(self, *args, **kwargs):
         self.public_id = self.user.public_id
-        self.callsign = self.user.preferred_callsign
+        self.callsign = shown_callsign(self)
         self.first_name = self.user.first_name
         self.last_name = self.user.last_name
-        self.rank = self.user.rank
+        self.rank = shown_rank(self)
         self.is_owner = self.mission.owner_id is not None and self.mission.owner_id == self.user_id
         if kwargs.get("update_fields") is not None:
             kwargs["update_fields"] = {
