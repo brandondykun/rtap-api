@@ -113,7 +113,7 @@ def test_joining_with_a_free_callsign_uses_the_account_s():
     assert shown(row(mission, m)) == ("HAWK", "")
 
 
-def test_rejoining_keeps_a_free_hand_set_callsign_and_numbers_a_taken_one():
+def test_rejoining_keeps_a_free_hand_set_callsign_and_drops_a_taken_one():
     owner = make_user("o@x.com", callsign="RAVEN")
     m, n = make_user("m@x.com", callsign="HAWK"), make_user("n@x.com", callsign="KITE")
     mission = make_mission(owner, members=[m, n])
@@ -130,8 +130,31 @@ def test_rejoining_keeps_a_free_hand_set_callsign_and_numbers_a_taken_one():
     taker.mission_callsign = "SHADE"
     taker.save()
     rejoin(mission, n)
-    assert shown(row(mission, n)) == ("SHADE 2", "numbered")
-    assert row(mission, n).rank == "LT"
+    # SHADE is dropped and the plain join rule applies: KITE is free.
+    member = row(mission, n)
+    assert shown(member) == ("KITE", "")
+    assert member.mission_callsign == ""
+    assert member.rank == "LT"
+
+
+def test_rejoining_with_a_taken_hand_set_callsign_numbers_the_account_s_if_taken():
+    owner = make_user("o@x.com", callsign="RAVEN")
+    m, k = make_user("m@x.com", callsign="KITE"), make_user("k@x.com", callsign="KITE")
+    mission = make_mission(owner, members=[m])
+    member = row(mission, m)
+    member.mission_callsign, member.mission_rank = "SHADE", "LT"
+    member.state = MissionMember.State.DEPARTING
+    member.save()
+    # Meanwhile the owner took SHADE and another KITE joined.
+    taker = row(mission, owner)
+    taker.mission_callsign = "SHADE"
+    taker.save()
+    accept_invite(mission, k)
+    assert shown(row(mission, k)) == ("KITE", "")
+    rejoin(mission, m)
+    # Numbered from the account callsign, the one the notes name, not from SHADE.
+    assert shown(row(mission, m)) == ("KITE 2", "numbered")
+    assert row(mission, m).rank == "LT"
 
 
 def test_an_account_change_follows_where_free_and_keeps_the_old_one_where_taken():

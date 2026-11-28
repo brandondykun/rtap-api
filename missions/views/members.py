@@ -46,7 +46,7 @@ class MissionMembersView(APIView):
         data = [
             {
                 "public_id": row.user.public_id,
-                "preferred_callsign": row.user.preferred_callsign,
+                "preferred_callsign": row.callsign,  # shown in this mission
                 "joined_at": row.joined_at,
                 "is_owner": is_owner(row.user, mission),
             }

@@ -40,20 +40,20 @@ def numbered(base: str, taken: set[str]) -> str:
 def settle_join(member) -> None:
     """Give a member who just became active a callsign no other active member shows.
 
-    A callsign they set themselves (no note) is kept if free, else numbered from it; otherwise
-    the account's is used, numbered if taken. Call with the mission locked, before `joined` is
-    logged (it carries the result). Logs nothing."""
+    A callsign they set themselves (no note) is kept if free. Otherwise (none, an automatic one,
+    or a hand-set one taken meanwhile) the account's is used, numbered if taken: the notes name
+    the account callsign as the clash. Their mission rank is kept. Call with the mission locked,
+    before `joined` is logged (it carries the result). Logs nothing."""
     taken = taken_callsigns(member.mission, excluding_user=member.user)
-    if member.mission_callsign and not member.callsign_note:
-        base = member.mission_callsign
-        keep = base
+    hand_set = member.mission_callsign and not member.callsign_note
+    if hand_set and member.mission_callsign not in taken:
+        member.callsign_note = ""
     else:
-        base = member.user.preferred_callsign
-        keep = ""
-    if base and base in taken:
-        member.mission_callsign, member.callsign_note = numbered(base, taken), NUMBERED
-    else:
-        member.mission_callsign, member.callsign_note = keep, ""
+        account = member.user.preferred_callsign
+        if account and account in taken:
+            member.mission_callsign, member.callsign_note = numbered(account, taken), NUMBERED
+        else:
+            member.mission_callsign, member.callsign_note = "", ""
     member.save(update_fields=["mission_callsign", "callsign_note"])
 
 

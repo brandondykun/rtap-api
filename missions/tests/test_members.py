@@ -29,6 +29,17 @@ def test_lists_active_members():
     assert set(rows[0]) == {"public_id", "preferred_callsign", "joined_at", "is_owner"}
 
 
+def test_lists_each_member_by_their_callsign_in_that_mission():
+    owner = make_user("o@x.com", callsign="HAWK")
+    a = make_user("a@x.com", callsign="HAWK")
+    mission = make_mission(owner, members=[a])
+    member = MissionMember.objects.get(mission=mission, user=a)
+    member.mission_callsign = "HAWK 2"
+    member.save()
+    rows = client_for(owner).get(members_url(mission)).json()
+    assert [r["preferred_callsign"] for r in rows] == ["HAWK", "HAWK 2"]
+
+
 def test_non_member_gets_404():
     owner, other = make_user("o@x.com"), make_user("t@x.com")
     mission = make_mission(owner)
