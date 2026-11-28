@@ -19,6 +19,9 @@ Conventions:
 - `member` events: `subject_id` is the member's public ID (stable across re-joins, and still
   meaningful after a force removal deletes the row); `target_public_id` is that member too,
   including `joined`/`left`/`account_deleted` where they are also the actor.
+- `member`/`callsign_changed`: in each mission where the user is an active member, when their
+  callsign changes (every event keeps the callsign of its time, so this links the two).
+  `subject_name` is the old callsign; `fields` `["callsign"]` and `values` `{"callsign": new}`.
 - An account purge logs `member`/`account_deleted` for each active membership of a mission the
   user doesn't own (owned missions log `mission`/`deleted`) and `invite`/`cancelled` for every
   pending invite to or from them, with the purged user as actor.
@@ -56,6 +59,7 @@ LEFT = "left"
 REMOVED = "removed"
 FORCE_REMOVED = "force_removed"
 ACCOUNT_DELETED = "account_deleted"
+CALLSIGN_CHANGED = "callsign_changed"
 
 SUBJECTS = (MISSION, MAP_ITEM, OVERLAY, MAP_ITEM_OVERLAY, INVITE, JOIN_REQUEST, MEMBER)
 
@@ -67,7 +71,7 @@ ACTIONS = {
     MAP_ITEM_OVERLAY: (CREATED, DELETED),
     INVITE: (SENT, ACCEPTED, DECLINED, CANCELLED),
     JOIN_REQUEST: (SENT, ACCEPTED, DECLINED, CANCELLED),
-    MEMBER: (JOINED, LEFT, REMOVED, FORCE_REMOVED, ACCOUNT_DELETED),
+    MEMBER: (JOINED, LEFT, REMOVED, FORCE_REMOVED, ACCOUNT_DELETED, CALLSIGN_CHANGED),
 }
 
 # Written alongside every change; never reported as a changed field.
@@ -151,6 +155,21 @@ def record_member(mission, actor, member: User, action: str) -> None:
         occurred_at=now_ms(),
         target_public_id=member.public_id,
         subject_name=member.preferred_callsign,
+    )
+
+
+def record_callsign_changed(mission, user: User, old: str) -> None:
+    record(
+        mission,
+        user,
+        subject=MEMBER,
+        subject_id=user.public_id,
+        action=CALLSIGN_CHANGED,
+        occurred_at=now_ms(),
+        fields=["callsign"],
+        values={"callsign": user.preferred_callsign},
+        target_public_id=user.public_id,
+        subject_name=old,
     )
 
 

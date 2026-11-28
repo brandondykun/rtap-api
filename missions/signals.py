@@ -22,10 +22,22 @@ def end_owned_missions(sender, instance, **kwargs):
 
 @receiver(post_save, sender=User, dispatch_uid="missions_sync_member_callsign")
 def sync_member_identity(sender, instance, created, **kwargs):
-    """Member rows carry the user's callsign, names and rank for sync; keep them current."""
+    """Member rows carry the user's callsign, names and rank for sync; keep them current, and log
+    a callsign change in each mission they're active in."""
     if created:
         return
     callsign = instance.preferred_callsign
+    # A new callsign is logged in each live mission they're active in, before the rows take it.
+    renamed = (
+        MissionMember.objects.filter(
+            user=instance, state=MissionMember.State.ACTIVE, mission__deleted_at__isnull=True
+        )
+        .exclude(callsign=callsign)
+        .exclude(callsign="")
+        .select_related("mission")
+    )
+    for member in renamed:
+        events.record_callsign_changed(member.mission, instance, member.callsign)
     MissionMember.objects.filter(user=instance).filter(
         ~Q(callsign=callsign)
         | ~Q(first_name=instance.first_name)

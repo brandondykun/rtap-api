@@ -517,6 +517,13 @@ def drive_member_force_removed(owner, member, other, mission):
     return _remove(owner, member, mission, force=True)
 
 
+
+def drive_member_callsign_changed(owner, member, other, mission):
+    member.preferred_callsign = "VIPER"
+    member.save()
+    return member.public_id
+
+
 TABLE_ROWS = [(subject, action) for subject in SUBJECTS for action in ACTIONS[subject]]
 
 
@@ -528,7 +535,14 @@ def test_constants_match_the_spec_table():
         "map_item_overlay": ("created", "deleted"),
         "invite": ("sent", "accepted", "declined", "cancelled"),
         "join_request": ("sent", "accepted", "declined", "cancelled"),
-        "member": ("joined", "left", "removed", "force_removed", "account_deleted"),
+        "member": (
+            "joined",
+            "left",
+            "removed",
+            "force_removed",
+            "account_deleted",
+            "callsign_changed",
+        ),
     }
 
 
@@ -759,9 +773,9 @@ def test_event_stores_the_actor_callsign_at_the_time():
     owner.preferred_callsign = "VIPER 2"
     owner.save()
 
-    assert MissionEvent.objects.get().actor_callsign == "VIPER 1"
-    [event] = ok_events(client, mission)
-    assert event["actor_callsign"] == "VIPER 1"
+    assert MissionEvent.objects.get(subject="map_item").actor_callsign == "VIPER 1"
+    [_renamed, event] = ok_events(client, mission)
+    assert (event["subject"], event["actor_callsign"]) == ("map_item", "VIPER 1")
 
 
 def ok_events(client, mission):
@@ -978,3 +992,42 @@ def test_an_update_names_the_row_as_it_was_before_the_change():
         ("overlay", "Phase 1", {"name": "Phase 2"}),
         ("map_item", "Ford", {"notes": "deep"}),
     ]
+
+
+def test_a_callsign_change_is_logged_in_each_active_mission_with_the_old_and_new_callsign():
+    # Every event keeps the callsign of its time: this one links the old callsign's rows to the
+    # new one's.
+    owner, member = make_user("o@x.com", callsign="RAVEN"), make_user("m@x.com", callsign="HAWK")
+    first, second = make_mission(owner, members=[member]), make_mission(owner, members=[member])
+    mark = last_id()
+    member.preferred_callsign = "VIPER"
+    member.save()
+    changed = new_events(mark)
+    assert {e.mission_id for e in changed} == {first.id, second.id}
+    for e in changed:
+        assert (e.subject, e.action, e.subject_id, e.target_public_id) == (
+            "member",
+            "callsign_changed",
+            member.public_id,
+            member.public_id,
+        )
+        assert (e.actor_public_id, e.actor_callsign) == (member.public_id, "VIPER")
+        assert e.subject_name == "HAWK"
+        assert (e.fields, e.values) == (["callsign"], {"callsign": "VIPER"})
+
+
+def test_no_callsign_event_without_a_new_callsign_or_outside_active_missions():
+    owner, member = make_user("o@x.com"), make_user("m@x.com", callsign="HAWK")
+    mission = make_mission(owner, members=[member])
+    mark = last_id()
+    member.first_name = "Jo"
+    member.rank = "SGT"
+    member.save()
+    member.save()
+    assert new_events(mark) == []
+    MissionMember.objects.filter(mission=mission, user=member).update(
+        state=MissionMember.State.DEPARTING
+    )
+    member.preferred_callsign = "VIPER"
+    member.save()
+    assert new_events(mark) == []

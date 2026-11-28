@@ -362,7 +362,7 @@ action**, not a fixed list (adding points or units, renaming or moving things ar
   | `overlay` | `created`, `updated`, `deleted` |
   | `map_item_overlay` | `created` (item added to overlay), `deleted` (removed from overlay) |
   | `invite` | `sent`, `accepted`, `declined`, `cancelled` (also each pending invite to or from a user whose account is purged) |
-  | `member` | `joined`, `left`, `removed`, `force_removed`, `account_deleted` (an active member's account purged) |
+  | `member` | `joined`, `left`, `removed`, `force_removed`, `account_deleted` (an active member's account purged), `callsign_changed` (old callsign in `subject_name`, new in `values`; added 2026-11-27) |
 
 - Written in the same transaction as the change. Only changes that actually happened are logged: nothing for refused or
   set-aside operations, columns that lost to a newer edit, or a member touching only `updated_at`. An update where no
