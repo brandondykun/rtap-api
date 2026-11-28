@@ -54,11 +54,6 @@ urlpatterns = [
         name="mission-me",
     ),
     path(
-        "missions/<uuid:mission_id>/me/",
-        identity.MissionIdentityView.as_view(),
-        name="mission-me",
-    ),
-    path(
         "missions/<uuid:mission_id>/settings/",
         settings.MissionSettingsView.as_view(),
         name="mission-settings",

@@ -48,7 +48,9 @@ def test_bad_values_are_field_errors():
     mc = client_for(member)
     res = mc.patch(url, {"callsign": "BAD!!<>"}, format="json")
     assert res.status_code == 400
-    assert "callsign" in res.json().get("errors", res.json()) or "callsign" in str(res.json())
+    body = res.json()
+    assert body["code"] == "invalid"
+    assert body["fields"]["callsign"]
     assert mc.patch(url, {"rank": "x" * 25}, format="json").status_code == 400
 
 
@@ -89,5 +91,18 @@ def test_a_lapsed_subscriber_can_still_set_theirs():
     from subscriptions.models import Subscription
 
     _, member, _, url = setup()
+    assert Subscription.objects.filter(user=member).exists()
     Subscription.objects.filter(user=member).delete()
+    assert not Subscription.objects.filter(user=member).exists()
     assert client_for(member).patch(url, {"callsign": "GHOST"}, format="json").status_code == 200
+
+
+def test_clearing_into_an_account_callsign_another_member_now_shows_is_refused():
+    owner, member, mission, url = setup()
+    mc = client_for(member)
+    assert mc.patch(url, {"callsign": "GHOST"}, format="json").status_code == 200
+    MissionMember.objects.filter(user=owner).update(mission_callsign="HAWK")
+    MissionMember.objects.get(user=owner).save()
+    res = mc.patch(url, {"callsign": ""}, format="json")
+    assert res.status_code == 409
+    assert res.json()["code"] == "callsign_taken"
