@@ -9,7 +9,8 @@ streams:
       # Sync Streams reject a literal list (`state IN ('active', 'departing')`): use OR.
       mine: SELECT mission_id FROM mission_members WHERE user_id = auth.user_id() AND (state = 'active' OR state = 'departing')
     queries:
-      - SELECT id, name, created_by, created_at, updated_at, members_can_invite, owner_public_id FROM missions AS synced_missions WHERE id IN mine
+      # join_code: members show the QR from the phone (offline; a reset arrives on its own). Every request still needs a yes.
+      - SELECT id, name, created_by, created_at, updated_at, members_can_invite, owner_public_id, join_code FROM missions AS synced_missions WHERE id IN mine
       - SELECT id, mission_id, kind, geometry, sidc, name, notes, style, elevation_m, threat_range_m, horizontal_range_m, vertical_range_ft, created_by, updated_by, created_at, updated_at FROM map_items AS synced_map_items WHERE mission_id IN mine
       - SELECT id, mission_id, name, sort_order, created_by, created_at, updated_at FROM overlays AS synced_overlays WHERE mission_id IN mine
       - SELECT id, mission_id, map_item_id, overlay_id, created_at FROM map_item_overlays AS synced_map_item_overlays WHERE mission_id IN mine

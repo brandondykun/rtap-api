@@ -46,3 +46,10 @@ def test_stream_syncs_the_switch_and_owner_on_missions():
     columns = _one("FROM missions AS synced_missions").split(" FROM ")[0]
     assert "members_can_invite" in columns
     assert "owner_public_id" in columns
+
+
+def test_stream_syncs_the_join_code_to_members():
+    # Members show the mission's QR from the phone (offline, and a reset arrives on its own); the
+    # same people the join-code endpoint serves, as any request to join still needs a yes.
+    columns = _one("FROM missions AS synced_missions").split(" FROM ")[0]
+    assert "join_code" in columns
