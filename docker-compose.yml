@@ -49,13 +49,15 @@ services:
   redis:
     image: redis:7
 
-  # Websocket server for live locations; same code and settings as web, served by uvicorn.
+  # Websocket server for live locations; same code and settings as web, served by uvicorn. Port 8082, not 8081: Metro
+  # (the Expo dev server) uses 8081. The app finds it through EXPO_PUBLIC_LIVE_URL (map/.env), since web's dev server
+  # on 8080 can't hold websockets; in production both share one host and /ws routes here.
   live:
     build:
       context: .
       args:
         INSTALL_DEV: "true"
-    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8081
+    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8082 --reload
     environment:
       DJANGO_DEBUG: "true"
       DJANGO_SECRET_KEY: dev-insecure-secret-key
@@ -66,7 +68,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       LIVE_LOCATIONS_ENABLED: "true"
     ports:
-      - "8081:8081"
+      - "8082:8082"
     volumes:
       - .:/app
     depends_on:
