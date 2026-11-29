@@ -2,7 +2,7 @@
 #   doctl apps create --spec .do/app.yaml
 #   doctl apps update <app-id> --spec .do/app.yaml
 # Fill in the GitHub repo and set the SECRET envs (DJANGO_SECRET_KEY, JWT_PRIVATE_KEY,
-# EMAIL_HOST_PASSWORD) as encrypted values in the console; JWT_PRIVATE_KEY on web, migrate and
+# EMAIL_HOST_PASSWORD) as encrypted values in the console; JWT_PRIVATE_KEY on web, live, migrate and
 # purge-deleted-accounts, runtime only (scope RUN_TIME) so the build never sees it.
 name: rtap-api
 region: nyc
@@ -31,6 +31,8 @@ services:
         value: ${APP_URL}
       - key: DATABASE_URL
         value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: ${redis.DATABASE_URL}
       - key: DRF_NUM_PROXIES
         value: "1"
       - key: JWT_PRIVATE_KEY
@@ -56,6 +58,10 @@ services:
       # The PowerSync service URL; empty means sync isn't offered (503 sync_unavailable).
       - key: POWERSYNC_URL
         value: ""
+      # Live locations (see docs/superpowers/notes/2026-11-29-live-locations-production.md). Keep
+      # "false" until the updated Privacy Policy is published; then set "true" on web and live.
+      - key: LIVE_LOCATIONS_ENABLED
+        value: "false"
       # Lifetimes use the defaults: AUTH_ACCESS_TOKEN_MINUTES=15, AUTH_REFRESH_INACTIVITY_DAYS=180,
       # AUTH_REFRESH_GRACE_SECONDS=30, SYNC_TOKEN_MINUTES=5.
       # Read when a user requests deletion (here, not in the purge job, which only deletes
@@ -80,6 +86,53 @@ services:
       # Change this to a less obvious path (keep the trailing slash).
       - key: DJANGO_ADMIN_PATH
         value: admin/
+  # The websocket server: same image and env as web, served by uvicorn, only /ws routed to it.
+  - name: live
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: OWNER/rtap-api
+      branch: main
+      deploy_on_push: true
+    run_command: uvicorn config.asgi:application --host 0.0.0.0 --port ${PORT:-8080}
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    routes:
+      - path: /ws
+    health_check:
+      port: 8080
+    envs:
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ${APP_DOMAIN}
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: ${APP_URL}
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: ${redis.DATABASE_URL}
+      - key: DRF_NUM_PROXIES
+        value: "1"
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+        scope: RUN_TIME
+      - key: JWT_KEY_ID
+        value: rtap-1
+      - key: JWT_AUDIENCE
+        value: rtap
+      - key: JWT_ISSUER
+        value: rtap-api
+      - key: JWT_SYNC_AUDIENCE
+        value: rtap-sync
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+      - key: LIVE_LOCATIONS_ENABLED
+        value: "false"
 jobs:
   - name: migrate
     kind: PRE_DEPLOY
@@ -95,6 +148,8 @@ jobs:
         scope: RUN_AND_BUILD_TIME
       - key: DATABASE_URL
         value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: ${redis.DATABASE_URL}
       # Settings refuse to load without a signing key, so every job needs it.
       - key: JWT_PRIVATE_KEY
         type: SECRET
@@ -119,6 +174,8 @@ jobs:
         scope: RUN_AND_BUILD_TIME
       - key: DATABASE_URL
         value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: ${redis.DATABASE_URL}
       - key: JWT_PRIVATE_KEY
         type: SECRET
         scope: RUN_TIME
@@ -129,3 +186,8 @@ databases:
     engine: PG
     production: true
     cluster_name: CHANGE-ME
+  # Managed Valkey (Redis-compatible): the websocket channel layer and the live position store.
+  - name: redis
+    engine: VALKEY
+    production: true
+    cluster_name: CHANGE-ME-REDIS
