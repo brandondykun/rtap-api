@@ -1,3 +1,5 @@
+import asyncio
+import threading
 import uuid
 from datetime import timedelta
 
@@ -9,7 +11,7 @@ from django.utils import timezone
 
 from accounts.models import Session
 from accounts.sessions import revoke, start_session
-from live import consumers
+from live import access, consumers
 from live.store import Position
 from missions.models import MissionMember
 from missions.tests.conftest import make_mission, make_user
@@ -388,3 +390,75 @@ async def test_closed_phone_hands_over_its_position(clock, store, mission, alice
     assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
     # Closed by the server, the phone's position goes at once, before any disconnect.
     assert store.snapshot(str(mission.id), T) == []
+
+
+async def end_subscription(user):
+    await database_sync_to_async(
+        lambda: Subscription.objects.filter(user=user).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+    )()
+
+
+async def test_recheck_refusal_racing_a_position_leaves_nothing(
+    monkeypatch, clock, store, mission, alice, bob
+):
+    """The re-check closes the phone while its put is still running: the put must not stick."""
+    monkeypatch.setattr(consumers, "RECHECK_S", 0.05)
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    entered, release = threading.Event(), threading.Event()
+    put = store.put
+
+    def gated_put(*args):
+        entered.set()
+        assert release.wait(2)
+        return put(*args)
+
+    monkeypatch.setattr(store, "put", gated_put)
+    await phone.send(fix(T))
+    assert await asyncio.to_thread(entered.wait, 1)
+    await end_subscription(alice)
+    assert await phone.closed() == (4004, "subscription_required")
+    release.set()
+    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    await watcher.nothing()
+    assert store.snapshot(str(mission.id), T) == []
+
+
+async def test_store_error_closes_and_clears_position(
+    monkeypatch, clock, store, mission, alice, bob
+):
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+
+    def broken_put(*args):
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr(store, "put", broken_put)
+    clock.advance(1000)
+    await phone.send(fix(clock.ms))
+    assert await phone.closed() == (1011, "internal_error")
+    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    assert store.snapshot(str(mission.id), clock.ms) == []
+
+
+async def test_recheck_error_closes_and_clears_position(
+    monkeypatch, clock, store, mission, alice, bob
+):
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+
+    def broken_recheck(*args):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(access, "recheck", broken_recheck)
+    clock.advance(1000)
+    await phone.send(fix(clock.ms))
+    assert await phone.closed() == (1011, "internal_error")
+    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    assert store.snapshot(str(mission.id), clock.ms) == []

@@ -94,6 +94,14 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         if self.closing:
             return
         try:
+            await self._handle(text_data)
+        except Exception:
+            # Close through _close so this phone's position is still cleared.
+            logger.exception("Live message handling failed")
+            await self._close(protocol.INTERNAL_ERROR)
+
+    async def _handle(self, text_data):
+        try:
             message = protocol.parse(text_data)
         except protocol.BadMessage:
             await self._close(protocol.BAD_MESSAGE)
@@ -160,11 +168,18 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             received_ms=now,
         )
         grant = self.grant
+        if self.closing:
+            return
         try:
             change = await _store_call(self.store.put)(
                 self.mission_id, grant.public_id, grant.session_id, position, now
             )
         except RateLimited:
+            return
+        if self.closing:
+            # A re-check closed the phone while the put ran, so its stop may have come first:
+            # stop again rather than leave this position stored or broadcast.
+            await self._stop()
             return
         await self._broadcast([change], now)
 
@@ -227,6 +242,8 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         self._cancel_tasks()
         try:
             await self._leave()
+        except Exception:
+            logger.exception("Clearing a closed live phone's position failed")
         finally:
             await self.close(code=code or protocol.CLOSE_CODES[reason], reason=reason)
 

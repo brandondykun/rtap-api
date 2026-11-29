@@ -31,6 +31,7 @@ SUBSCRIPTION_REQUIRED = "subscription_required"
 LIVE_UNAVAILABLE = "live_unavailable"
 AUTH_TIMEOUT = "auth_timeout"
 BAD_MESSAGE = "bad_message"
+INTERNAL_ERROR = "internal_error"
 
 # The websocket close code for each reason; the reason string is sent as the close reason.
 CLOSE_CODES = {
@@ -41,6 +42,8 @@ CLOSE_CODES = {
     LIVE_UNAVAILABLE: 4005,
     AUTH_TIMEOUT: 4006,
     BAD_MESSAGE: 4007,
+    # The server failed handling a message (database or Redis error); the app may reconnect.
+    INTERNAL_ERROR: 1011,
 }
 
 MAX_FUTURE_MS = 30_000
