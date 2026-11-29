@@ -8,6 +8,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from live import hooks as live_hooks
+
 from .models import Session
 from .tokens import (
     TokenPair,
@@ -105,10 +107,12 @@ def revoke(session: Session, reason: str) -> None:
     if session.revoked_at is None:
         session.revoked_at = now
         session.revoke_reason = reason
+    live_hooks.sessions_ended([session.pk])
 
 
 def revoke_all(user, reason: str, except_session: Session | None = None) -> None:
     sessions = Session.objects.filter(user=user, revoked_at__isnull=True)
     if except_session is not None:
         sessions = sessions.exclude(pk=except_session.pk)
+    live_hooks.sessions_ended(list(sessions.values_list("pk", flat=True)))
     sessions.update(revoked_at=timezone.now(), revoke_reason=reason)

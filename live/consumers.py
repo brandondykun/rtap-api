@@ -18,7 +18,8 @@ Channel layer groups and their messages:
   Each consumer drops changes for its own person, so a phone never sees its own account.
 - ``live.session.<session_id>``: ``{"type": "live.close", "code": int, "reason": str}`` closes
   that phone's connection with the given close code and reason (e.g. when its session ends or
-  the member leaves the mission).
+  the member leaves the mission). Also sent to a mission group with ``missionId`` and optionally
+  ``publicId``: only phones of that mission (and person) close.
 """
 
 import asyncio
@@ -126,6 +127,11 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         await self.send_json(event["message"])
 
     async def live_close(self, event):
+        # Sent to a mission group, a close can name the mission and one person it is meant for.
+        if event.get("missionId", self.mission_id) != self.mission_id:
+            return
+        if event.get("publicId", self.grant.public_id) != self.grant.public_id:
+            return
         await self._close(event["reason"], code=event["code"])
 
     # Steps

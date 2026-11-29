@@ -12,6 +12,8 @@ from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 
+from live import hooks as live_hooks
+
 from . import events
 from .models import Mission, MissionDeparture, MissionMember
 
@@ -70,8 +72,11 @@ def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None)
         )
         others = locked.members.exclude(user_id=locked.owner_id)
         if not others.exists():
+            mission_id = locked.pk  # delete() clears it
             locked.delete()
+            live_hooks.mission_ended(mission_id)
             return
+        live_hooks.mission_ended(locked.pk)
         locked.deleted_at = timezone.now()
         locked.save(update_fields=["deleted_at"])
         locked.invites.all().delete()
@@ -105,6 +110,7 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor
             member.user,
             MissionDeparture.Reason.FORCE_REMOVED if force else MissionDeparture.Reason.REMOVED,
         )
+        live_hooks.member_left(locked.pk, member.user.public_id)
         if force:
             member.delete()
             return
@@ -129,6 +135,7 @@ def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
             return False
         # Logged while the row is there, so it names them by their callsign in this mission.
         events.record_member(locked, user, user, events.LEFT)
+        live_hooks.member_left(locked.pk, user.public_id)
         membership.delete()
         record_departure(
             locked, user, MissionDeparture.Reason.LEFT, token=token, keep_copy=keep_copy

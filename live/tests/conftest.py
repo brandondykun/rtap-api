@@ -5,7 +5,7 @@ from channels.testing import WebsocketCommunicator
 from django.test import override_settings
 
 from config.asgi import application
-from live import consumers
+from live import consumers, hooks
 from live.store import LiveStore
 
 T = 1_700_000_000_000
@@ -22,6 +22,7 @@ def store(monkeypatch):
     """A fakeredis store, handed to every consumer in the test."""
     live_store = LiveStore(fakeredis.FakeRedis(decode_responses=True))
     monkeypatch.setattr(consumers, "get_store", lambda: live_store)
+    monkeypatch.setattr(hooks, "get_store", lambda: live_store)
     return live_store
 
 
