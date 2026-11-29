@@ -1,0 +1,141 @@
+"""The live socket's messages and close codes.
+
+From the app (JSON text frames):
+
+- ``{"type": "auth", "token": "<access token>"}``: first, within 10 s of connecting.
+- ``{"type": "position", "lat", "lon", "heading", "accuracy", "at"}``: lat -90..90, lon -180..180,
+  heading null or 0 <= h < 360 (true degrees), accuracy >= 0 (m), ``at`` the fix time as an int
+  (ms since epoch) no more than 30 s ahead of the server's clock.
+- ``{"type": "stop"}``: sharing turned off on this phone; the connection stays open.
+
+To the app:
+
+- ``{"type": "snapshot", "members": [{publicId, lat, lon, heading, accuracy, ageMs}]}`` on joining.
+- ``{"type": "position", publicId, lat, lon, heading, accuracy, ageMs}``.
+- ``{"type": "gone", "publicId"}``.
+
+``ageMs`` is the server's now minus when the server received that position (0 for a live update).
+
+Anything else, or a message that fails validation, closes the socket with ``bad_message``.
+"""
+
+import json
+import math
+from dataclasses import dataclass
+
+TOKEN_INVALID = "token_invalid"
+SESSION_REVOKED = "session_revoked"
+NOT_A_MEMBER = "not_a_member"
+SUBSCRIPTION_REQUIRED = "subscription_required"
+LIVE_UNAVAILABLE = "live_unavailable"
+AUTH_TIMEOUT = "auth_timeout"
+BAD_MESSAGE = "bad_message"
+
+# The websocket close code for each reason; the reason string is sent as the close reason.
+CLOSE_CODES = {
+    TOKEN_INVALID: 4001,
+    SESSION_REVOKED: 4002,
+    NOT_A_MEMBER: 4003,
+    SUBSCRIPTION_REQUIRED: 4004,
+    LIVE_UNAVAILABLE: 4005,
+    AUTH_TIMEOUT: 4006,
+    BAD_MESSAGE: 4007,
+}
+
+MAX_FUTURE_MS = 30_000
+
+
+class BadMessage(Exception):
+    """The message isn't one the protocol allows."""
+
+
+@dataclass(frozen=True)
+class Auth:
+    token: str
+
+
+@dataclass(frozen=True)
+class PositionIn:
+    lat: float
+    lon: float
+    heading: float | None
+    accuracy: float
+    at: int
+
+
+@dataclass(frozen=True)
+class Stop:
+    pass
+
+
+Message = Auth | PositionIn | Stop
+
+
+def _number(data, name, low=-math.inf, high=math.inf, high_open=False):
+    value = data.get(name)
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise BadMessage
+    if value < low or value > high or (high_open and value == high):
+        raise BadMessage
+    return float(value)
+
+
+def parse(text, now_ms) -> Message:
+    """Parse one text frame, raising BadMessage when it isn't valid."""
+    if not isinstance(text, str):
+        raise BadMessage
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise BadMessage from None
+    if not isinstance(data, dict):
+        raise BadMessage
+    kind = data.get("type")
+    if kind == "auth":
+        token = data.get("token")
+        if not isinstance(token, str):
+            raise BadMessage
+        return Auth(token)
+    if kind == "stop":
+        return Stop()
+    if kind == "position":
+        if "heading" not in data:
+            raise BadMessage
+        heading = (
+            None if data["heading"] is None else _number(data, "heading", 0, 360, high_open=True)
+        )
+        at = data.get("at")
+        if type(at) is not int or at > now_ms + MAX_FUTURE_MS:
+            raise BadMessage
+        return PositionIn(
+            lat=_number(data, "lat", -90, 90),
+            lon=_number(data, "lon", -180, 180),
+            heading=heading,
+            accuracy=_number(data, "accuracy", 0),
+            at=at,
+        )
+    raise BadMessage
+
+
+def member(public_id, position, now_ms) -> dict:
+    """A person's shown position as the app receives it (without the message type)."""
+    return {
+        "publicId": public_id,
+        "lat": position.lat,
+        "lon": position.lon,
+        "heading": position.heading,
+        "accuracy": position.accuracy,
+        "ageMs": max(now_ms - position.received_ms, 0),
+    }
+
+
+def snapshot(members) -> dict:
+    return {"type": "snapshot", "members": members}
+
+
+def position(public_id, position, now_ms) -> dict:
+    return {"type": "position", **member(public_id, position, now_ms)}
+
+
+def gone(public_id) -> dict:
+    return {"type": "gone", "publicId": public_id}

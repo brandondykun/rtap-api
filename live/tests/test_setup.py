@@ -8,6 +8,10 @@ from config.asgi import application
 
 ORIGIN = [(b"origin", b"http://localhost")]
 
+# Channels closes stale database connections around every consumer message, so a socket test
+# needs database access even when the consumer never queries.
+pytestmark = pytest.mark.django_db
+
 
 @pytest.mark.asyncio
 async def test_asgi_routes_live_websocket():

@@ -1,0 +1,387 @@
+import uuid
+from datetime import timedelta
+
+import pytest
+from channels.db import database_sync_to_async
+from channels.layers import get_channel_layer
+from django.test import override_settings
+from django.utils import timezone
+
+from accounts.models import Session
+from accounts.sessions import revoke, start_session
+from live import consumers
+from live.store import Position
+from missions.models import MissionMember
+from missions.tests.conftest import make_mission, make_user
+from subscriptions.models import Subscription
+
+from .conftest import T, open_phone
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.asyncio,
+    pytest.mark.usefixtures("live_on", "store", "hang_up"),
+]
+
+
+def fix(at, lat=51.5):
+    return {"type": "position", "lat": lat, "lon": -0.1, "heading": 90.0, "accuracy": 5.0, "at": at}
+
+
+def shown(public_id, lat=51.5, age=0):
+    return {
+        "type": "position",
+        "publicId": public_id,
+        "lat": lat,
+        "lon": -0.1,
+        "heading": 90.0,
+        "accuracy": 5.0,
+        "ageMs": age,
+    }
+
+
+@database_sync_to_async
+def token(user):
+    return start_session(user).access
+
+
+@database_sync_to_async
+def session_for(user):
+    pair = start_session(user)
+    return pair.access, pair.session
+
+
+@pytest.fixture
+def alice(db):
+    return make_user("alice@example.com")
+
+
+@pytest.fixture
+def bob(db):
+    return make_user("bob@example.com")
+
+
+@pytest.fixture
+def carol(db):
+    return make_user("carol@example.com")
+
+
+@pytest.fixture
+def mission(alice, bob):
+    return make_mission(alice, members=[bob])
+
+
+async def joined(mission, user_token, members=()):
+    """A phone that has authenticated and received its snapshot."""
+    phone = await open_phone(mission.id, user_token)
+    assert await phone.receive() == {"type": "snapshot", "members": list(members)}
+    return phone
+
+
+# Closing
+
+
+async def test_no_auth_within_10s_closes_4006(monkeypatch, mission):
+    assert consumers.AUTH_TIMEOUT_S == 10
+    monkeypatch.setattr(consumers, "AUTH_TIMEOUT_S", 0.05)
+    phone = await open_phone(mission.id)
+    assert await phone.closed() == (4006, "auth_timeout")
+
+
+async def test_bad_token_4001(mission):
+    phone = await open_phone(mission.id, "not-a-token")
+    assert await phone.closed() == (4001, "token_invalid")
+
+
+async def test_revoked_session_4002(mission, alice):
+    access, session = await session_for(alice)
+    await database_sync_to_async(revoke)(session, Session.RevokeReason.SIGN_OUT)
+    phone = await open_phone(mission.id, access)
+    assert await phone.closed() == (4002, "session_revoked")
+
+
+async def test_not_member_4003(mission, carol):
+    phone = await open_phone(mission.id, await token(carol))
+    assert await phone.closed() == (4003, "not_a_member")
+
+
+async def test_deleted_or_missing_mission_4003(mission, alice):
+    mission.deleted_at = timezone.now()
+    await database_sync_to_async(mission.save)()
+    for mission_id in [mission.id, uuid.uuid4(), "not-a-uuid"]:
+        phone = await open_phone(mission_id, await token(alice))
+        assert await phone.closed() == (4003, "not_a_member")
+
+
+@pytest.fixture
+def dave(db):
+    return make_user("dave@example.com", subscribed=False)
+
+
+async def test_no_subscription_4004(alice, dave):
+    mission = await database_sync_to_async(make_mission)(alice, members=[dave])
+    phone = await open_phone(mission.id, await token(dave))
+    assert await phone.closed() == (4004, "subscription_required")
+
+
+async def test_setting_off_4005(mission, alice):
+    with override_settings(LIVE_LOCATIONS_ENABLED=False):
+        phone = await open_phone(mission.id)
+        assert await phone.closed() == (4005, "live_unavailable")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"type": "position", "lat": 51.5},
+        {"type": "stop"},
+        {"type": "nope"},
+    ],
+)
+async def test_first_message_must_be_auth_4007(mission, message):
+    phone = await open_phone(mission.id)
+    await phone.send(message)
+    assert await phone.closed() == (4007, "bad_message")
+
+
+async def test_auth_without_token_string_4007(mission):
+    phone = await open_phone(mission.id)
+    await phone.send({"type": "auth", "token": 5})
+    assert await phone.closed() == (4007, "bad_message")
+
+
+async def test_second_auth_4007(mission, alice):
+    phone = await joined(mission, await token(alice))
+    await phone.send({"type": "auth", "token": await token(alice)})
+    assert await phone.closed() == (4007, "bad_message")
+
+
+async def test_binary_frame_4007(mission, alice):
+    phone = await joined(mission, await token(alice))
+    await phone.communicator.send_to(bytes_data=b"{}")
+    assert await phone.closed() == (4007, "bad_message")
+
+
+async def test_non_json_4007(mission, alice):
+    phone = await joined(mission, await token(alice))
+    await phone.communicator.send_to(text_data="{not json")
+    assert await phone.closed() == (4007, "bad_message")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"lat": 90.5},
+        {"lat": -91},
+        {"lon": 180.5},
+        {"lon": -181},
+        {"heading": 360},
+        {"heading": -1},
+        {"accuracy": -0.1},
+        {"lat": "51.5"},
+        {"lat": True},
+        {"lat": float("nan")},
+        {"accuracy": None},
+        {"at": 1.5},
+        {"at": "now"},
+        {"at": None},
+        {"type": "teleport"},
+    ],
+)
+async def test_invalid_position_4007(clock, mission, alice, change):
+    phone = await joined(mission, await token(alice))
+    await phone.send({**fix(T), **change})
+    assert await phone.closed() == (4007, "bad_message")
+
+
+async def test_position_missing_field_4007(clock, mission, alice):
+    phone = await joined(mission, await token(alice))
+    message = fix(T)
+    del message["heading"]
+    await phone.send(message)
+    assert await phone.closed() == (4007, "bad_message")
+
+
+async def test_future_at_rejected(clock, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T + 30_000))
+    assert await watcher.receive() == shown(alice.public_id)
+    clock.advance(1000)
+    await phone.send(fix(clock.ms + 30_001))
+    assert await phone.closed() == (4007, "bad_message")
+
+
+async def test_session_group_close_message_closes(mission, alice):
+    access, session = await session_for(alice)
+    phone = await joined(mission, access)
+    await get_channel_layer().group_send(
+        f"live.session.{session.id}",
+        {"type": "live.close", "code": 4002, "reason": "session_revoked"},
+    )
+    assert await phone.closed() == (4002, "session_revoked")
+
+
+# Positions
+
+
+async def test_snapshot_on_join_excludes_self(clock, store, mission, alice, bob):
+    store.put(str(mission.id), alice.public_id, "s-a", Position(1, 2, None, 3, T, T), T)
+    bob_position = Position(51.5, -0.1, 90.0, 5.0, T - 4000, T - 2500)
+    store.put(str(mission.id), bob.public_id, "s-b", bob_position, T - 2500)
+    phone = await open_phone(mission.id, await token(alice))
+    assert await phone.receive() == {
+        "type": "snapshot",
+        "members": [
+            {
+                "publicId": bob.public_id,
+                "lat": 51.5,
+                "lon": -0.1,
+                "heading": 90.0,
+                "accuracy": 5.0,
+                "ageMs": 2500,
+            }
+        ],
+    }
+
+
+async def test_position_reaches_other_member_not_other_mission(clock, mission, alice, bob, carol):
+    other = await database_sync_to_async(make_mission)(carol, members=[alice])
+    outsider = await joined(other, await token(carol))
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send({**fix(T), "heading": None})
+    assert await watcher.receive() == {**shown(alice.public_id), "heading": None}
+    await outsider.nothing()
+    await phone.nothing()
+
+
+async def test_own_second_phone_not_sent_own_positions(clock, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    second = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    await second.nothing()
+
+
+async def test_positions_faster_than_one_a_second_are_ignored(clock, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    clock.advance(500)
+    await phone.send(fix(clock.ms, lat=52))
+    await watcher.nothing()
+    clock.advance(500)
+    await phone.send(fix(clock.ms, lat=53))
+    assert await watcher.receive() == shown(alice.public_id, lat=53)
+
+
+async def test_stop_sends_gone(clock, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    await phone.send({"type": "stop"})
+    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    # The connection stays open: the stopped phone still sees teammates.
+    await watcher.send(fix(T))
+    assert await phone.receive() == shown(bob.public_id)
+
+
+async def test_stop_hands_over_to_second_phone(clock, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    first = await joined(mission, await token(alice))
+    second = await joined(mission, await token(alice))
+    await first.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    clock.advance(1000)
+    await second.send(fix(clock.ms, lat=52))
+    await watcher.nothing()
+    clock.advance(1000)
+    await first.send({"type": "stop"})
+    assert await watcher.receive() == shown(alice.public_id, lat=52, age=1000)
+
+
+async def test_disconnect_hands_over(clock, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    first = await joined(mission, await token(alice))
+    second = await joined(mission, await token(alice))
+    await first.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    clock.advance(1000)
+    await second.send(fix(clock.ms, lat=52))
+    await watcher.nothing()
+    await first.disconnect()
+    assert await watcher.receive() == shown(alice.public_id, lat=52)
+    await second.disconnect()
+    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+
+
+async def test_sweep_handover_broadcast(monkeypatch, clock, mission, alice, bob):
+    assert consumers.SWEEP_S == 10
+    monkeypatch.setattr(consumers, "SWEEP_S", 0.05)
+    watcher = await joined(mission, await token(bob))
+    first = await joined(mission, await token(alice))
+    second = await joined(mission, await token(alice))
+    await first.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    clock.advance(30_000)
+    await second.send(fix(clock.ms, lat=52))
+    await watcher.nothing()
+    # The first phone has been silent for 60 s: a sweep hands the marker to the second.
+    clock.advance(30_000)
+    assert await watcher.receive() == shown(alice.public_id, lat=52, age=30_000)
+    await watcher.nothing()
+
+
+# Re-checks
+
+
+async def test_recheck_closes_when_subscription_ends(monkeypatch, mission, alice):
+    assert consumers.RECHECK_S == 60
+    monkeypatch.setattr(consumers, "RECHECK_S", 0.05)
+    phone = await joined(mission, await token(alice))
+    await phone.nothing()
+    await database_sync_to_async(
+        lambda: Subscription.objects.filter(user=alice).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+    )()
+    assert await phone.closed() == (4004, "subscription_required")
+
+
+async def test_position_rechecks_membership(clock, mission, bob):
+    phone = await joined(mission, await token(bob))
+    await database_sync_to_async(
+        lambda: MissionMember.objects.filter(mission=mission, user=bob).update(
+            state=MissionMember.State.DEPARTING
+        )
+    )()
+    await phone.send(fix(T))
+    assert await phone.closed() == (4003, "not_a_member")
+
+
+async def test_position_rechecks_session(clock, mission, alice):
+    access, session = await session_for(alice)
+    phone = await joined(mission, access)
+    await database_sync_to_async(revoke)(session, Session.RevokeReason.SIGN_OUT)
+    await phone.send(fix(T))
+    assert await phone.closed() == (4002, "session_revoked")
+
+
+async def test_closed_phone_hands_over_its_position(clock, store, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    access, session = await session_for(alice)
+    phone = await joined(mission, access)
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    await get_channel_layer().group_send(
+        f"live.session.{session.id}",
+        {"type": "live.close", "code": 4003, "reason": "not_a_member"},
+    )
+    assert await phone.closed() == (4003, "not_a_member")
+    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    # Closed by the server, the phone's position goes at once, before any disconnect.
+    assert store.snapshot(str(mission.id), T) == []
