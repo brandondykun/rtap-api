@@ -1,0 +1,231 @@
+import threading
+
+import fakeredis
+import pytest
+from django.test import override_settings
+
+from live.store import Gone, LiveStore, Position, RateLimited, Shown, get_store
+
+T = 1_700_000_000_000
+M = "mission-1"
+
+
+def pos(received_ms, at=None, lat=51.5):
+    return Position(
+        lat=lat,
+        lon=-0.1,
+        heading=None,
+        accuracy=5.0,
+        at=received_ms if at is None else at,
+        received_ms=received_ms,
+    )
+
+
+@pytest.fixture
+def store():
+    return LiveStore(fakeredis.FakeRedis(decode_responses=True))
+
+
+def test_first_phone_holds(store):
+    a = pos(T)
+    assert store.put(M, "p1", "A", a, now_ms=T) == Shown("p1", a)
+    assert store.snapshot(M, now_ms=T) == [Shown("p1", a)]
+
+
+def test_second_phone_stored_not_shown(store):
+    a, b = pos(T), pos(T + 1000, lat=52.0)
+    store.put(M, "p1", "A", a, now_ms=T)
+    assert store.put(M, "p1", "B", b, now_ms=T + 1000) is None
+    assert store.snapshot(M, now_ms=T + 1000) == [Shown("p1", a)]
+    # B's position was stored: it is what the marker moves to once A stops.
+    assert store.stop(M, "p1", "A", now_ms=T + 2000) == Shown("p1", b)
+
+
+def test_returning_phone_does_not_take_back(store):
+    b = pos(T + 1000, lat=52.0)
+    store.put(M, "p1", "A", pos(T), now_ms=T)
+    store.put(M, "p1", "B", b, now_ms=T + 1000)
+    store.stop(M, "p1", "A", now_ms=T + 2000)
+    assert store.put(M, "p1", "A", pos(T + 3000), now_ms=T + 3000) is None
+    assert store.snapshot(M, now_ms=T + 3000) == [Shown("p1", b)]
+
+
+def test_stop_holder_hands_over_to_fresh_other(store):
+    b = pos(T + 10_000, lat=52.0)
+    store.put(M, "p1", "A", pos(T + 20_000), now_ms=T + 20_000)
+    store.put(M, "p1", "B", b, now_ms=T + 10_000)
+    assert store.stop(M, "p1", "A", now_ms=T + 30_000) == Shown("p1", b)
+    assert store.snapshot(M, now_ms=T + 30_000) == [Shown("p1", b)]
+
+
+def test_stop_holder_without_fresh_other_is_gone(store):
+    store.put(M, "p1", "A", pos(T + 1000), now_ms=T + 1000)
+    store.put(M, "p1", "B", pos(T), now_ms=T)  # B, last updated at T, goes silent
+    assert store.stop(M, "p1", "A", now_ms=T + 60_000) == Gone("p1")
+    assert store.snapshot(M, now_ms=T + 60_000) == []
+
+    store.put(M, "p2", "C", pos(T), now_ms=T)
+    assert store.stop(M, "p2", "C", now_ms=T + 1000) == Gone("p2")
+
+
+def test_stop_non_holder_changes_nothing(store):
+    a = pos(T)
+    store.put(M, "p1", "A", a, now_ms=T)
+    store.put(M, "p1", "B", pos(T + 1000), now_ms=T + 1000)
+    assert store.stop(M, "p1", "B", now_ms=T + 2000) is None
+    assert store.snapshot(M, now_ms=T + 2000) == [Shown("p1", a)]
+    # B's position is gone, so A stopping has nothing to hand over to.
+    assert store.stop(M, "p1", "A", now_ms=T + 3000) == Gone("p1")
+
+
+def test_silent_holder_hands_over_after_60s(store):
+    b = pos(T + 30_000, lat=52.0)
+    store.put(M, "p1", "A", pos(T), now_ms=T)
+    store.put(M, "p1", "B", b, now_ms=T + 30_000)
+    assert store.sweep(M, now_ms=T + 59_999) == []
+    assert store.sweep(M, now_ms=T + 60_000) == [Shown("p1", b)]
+    assert store.sweep(M, now_ms=T + 61_000) == []
+    assert store.snapshot(M, now_ms=T + 61_000) == [Shown("p1", b)]
+
+
+def test_silent_holder_without_fresh_other_stays_shown(store):
+    a = pos(T + 1000)
+    store.put(M, "p1", "A", a, now_ms=T + 1000)
+    store.put(M, "p1", "B", pos(T), now_ms=T)
+    assert store.sweep(M, now_ms=T + 300_000) == []
+    assert store.snapshot(M, now_ms=T + 300_000) == [Shown("p1", a)]
+
+
+def test_put_takes_over_from_silent_holder(store):
+    b = pos(T + 60_000, lat=52.0)
+    store.put(M, "p1", "A", pos(T), now_ms=T)
+    assert store.put(M, "p1", "B", b, now_ms=T + 60_000) == Shown("p1", b)
+    assert store.sweep(M, now_ms=T + 60_000) == []
+
+
+def test_expired_after_15_minutes_is_gone_once(store):
+    store.put(M, "p1", "A", pos(T), now_ms=T)
+    assert store.sweep(M, now_ms=T + 899_999) == []
+    assert store.snapshot(M, now_ms=T + 899_999) != []
+    assert store.sweep(M, now_ms=T + 900_000) == [Gone("p1")]
+    assert store.sweep(M, now_ms=T + 900_001) == []
+    assert store.snapshot(M, now_ms=T + 900_001) == []
+
+
+def test_concurrent_sweeps_report_gone_once():
+    server = fakeredis.FakeServer()
+    LiveStore(fakeredis.FakeRedis(server=server, decode_responses=True)).put(
+        M, "p1", "A", pos(T), now_ms=T
+    )
+    barrier = threading.Barrier(4)
+    results = []
+
+    def sweep():
+        store = LiveStore(fakeredis.FakeRedis(server=server, decode_responses=True))
+        barrier.wait()
+        results.extend(store.sweep(M, now_ms=T + 900_000))
+
+    threads = [threading.Thread(target=sweep) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == [Gone("p1")]
+
+
+def test_rate_limit_one_per_second(store):
+    a = pos(T)
+    store.put(M, "p1", "A", a, now_ms=T)
+    with pytest.raises(RateLimited):
+        store.put(M, "p1", "A", pos(T + 999, lat=52.0), now_ms=T + 999)
+    assert store.snapshot(M, now_ms=T + 999) == [Shown("p1", a)]
+    later = pos(T + 1000, lat=53.0)
+    assert store.put(M, "p1", "A", later, now_ms=T + 1000) == Shown("p1", later)
+
+
+def test_older_at_ignored(store):
+    a = pos(T)
+    store.put(M, "p1", "A", a, now_ms=T)
+    assert store.put(M, "p1", "A", pos(T + 2000, at=T - 5000), now_ms=T + 2000) is None
+    assert store.snapshot(M, now_ms=T + 2000) == [Shown("p1", a)]
+
+
+def test_two_phones_put_at_once_one_holder():
+    server = fakeredis.FakeServer()
+    for round_ in range(20):
+        public_id = f"p{round_}"
+        barrier = threading.Barrier(2)
+        results = []
+
+        def put(session_id, public_id=public_id, barrier=barrier, results=results):
+            store = LiveStore(fakeredis.FakeRedis(server=server, decode_responses=True))
+            barrier.wait()
+            results.append(store.put(M, public_id, session_id, pos(T), now_ms=T))
+
+        threads = [threading.Thread(target=put, args=(s,)) for s in ("A", "B")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert sorted(results, key=lambda r: r is None) == [Shown(public_id, pos(T)), None]
+
+
+def test_clear_session_spans_missions(store):
+    b2 = pos(T + 1000, lat=52.0)
+    store.put("m1", "p1", "S", pos(T), now_ms=T)
+    store.put("m2", "p1", "S", pos(T), now_ms=T)
+    store.put("m2", "p1", "B", b2, now_ms=T + 1000)
+    store.put("m3", "p1", "C", pos(T), now_ms=T)
+    store.put("m3", "p1", "S", pos(T + 1000), now_ms=T + 1000)
+
+    changes = store.clear_session("S", now_ms=T + 2000)
+
+    assert sorted(changes, key=lambda c: c[0]) == [("m1", Gone("p1")), ("m2", Shown("p1", b2))]
+    assert store.snapshot("m1", now_ms=T + 2000) == []
+    assert store.snapshot("m2", now_ms=T + 2000) == [Shown("p1", b2)]
+    assert store.snapshot("m3", now_ms=T + 2000) == [Shown("p1", pos(T))]
+    assert store.clear_session("S", now_ms=T + 3000) == []
+    # S's position in m3 was deleted too: C stopping has nothing to hand over to.
+    assert store.stop("m3", "p1", "C", now_ms=T + 3000) == Gone("p1")
+
+
+def test_clear_member(store):
+    c = pos(T)
+    store.put(M, "p1", "A", pos(T), now_ms=T)
+    store.put(M, "p1", "B", pos(T + 1000), now_ms=T + 1000)
+    store.put(M, "p2", "C", c, now_ms=T)
+    assert store.clear_member(M, "p1") == Gone("p1")
+    assert store.snapshot(M, now_ms=T + 2000) == [Shown("p2", c)]
+    assert store.clear_member(M, "p1") is None
+    assert store.clear_session("A", now_ms=T + 2000) == []
+    assert store.sweep(M, now_ms=T + 900_000) == [Gone("p2")]
+
+
+def test_clear_mission(store):
+    store.put(M, "p1", "A", pos(T), now_ms=T)
+    store.put(M, "p2", "B", pos(T), now_ms=T)
+    store.put("other", "p1", "A", pos(T), now_ms=T)
+    store.clear_mission(M)
+    assert store.snapshot(M, now_ms=T) == []
+    assert store.sweep(M, now_ms=T + 900_000) == []
+    assert store.clear_session("A", now_ms=T) == [("other", Gone("p1"))]
+
+
+def test_snapshot_lists_holders_only(store):
+    a, c = pos(T), pos(T, lat=40.0)
+    store.put(M, "p1", "A", a, now_ms=T)
+    store.put(M, "p1", "B", pos(T + 1000, lat=52.0), now_ms=T + 1000)
+    store.put(M, "p2", "C", c, now_ms=T)
+    snapshot = store.snapshot(M, now_ms=T + 1000)
+    assert sorted(snapshot, key=lambda s: s.public_id) == [Shown("p1", a), Shown("p2", c)]
+
+
+@override_settings(REDIS_URL="redis://localhost:6379/0")
+def test_get_store_builds_from_redis_url():
+    assert isinstance(get_store(), LiveStore)
+
+
+@override_settings(REDIS_URL=None)
+def test_get_store_needs_redis_url():
+    with pytest.raises(RuntimeError, match="REDIS_URL"):
+        get_store()
