@@ -153,12 +153,13 @@ async def test_password_change_clears_other_phones(mission, alice, bob):
     keep_access, keep = await pair(alice)
     kept = await joined(mission, keep_access)
     other, _ = await sharing(mission, alice)
+    assert (await watcher.receive())["publicId"] == alice.public_id
     await database_sync_to_async(revoke_all)(
         alice, Session.RevokeReason.PASSWORD_CHANGE, except_session=keep
     )
     assert await other.closed() == (4002, "session_revoked")
     await kept.nothing()
-    assert watcher is not None
+    assert await watcher.receive() == gone(alice)
 
 
 async def test_deletion_requested_clears_all_phones(mission, alice, bob, monkeypatch):
@@ -209,3 +210,13 @@ async def test_store_failure_does_not_break_the_operation(mission, alice, bob, m
         MissionMember.objects.filter(mission=mission, user=bob).exists
     )()
     assert "Live location clean-up failed" in caplog.text
+
+
+async def test_purged_member_is_cleared_and_closed(mission, alice, bob, store):
+    watcher = await joined(mission, (await pair(alice))[0])
+    phone, _ = await sharing(mission, bob)
+    assert (await watcher.receive())["publicId"] == bob.public_id
+    assert await database_sync_to_async(account_lifecycle.purge)(bob)
+    assert await watcher.receive() == gone(bob)
+    assert await phone.closed() in [(4003, "not_a_member"), (4002, "session_revoked")]
+    assert store.snapshot(str(mission.id), T) == []

@@ -7,6 +7,9 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from live import hooks as live_hooks
+from missions.models import MissionMember
+
 from . import emails, sessions
 from .models import RetiredPublicId, Session, User
 
@@ -67,6 +70,12 @@ def purge(user: User, *, due_by=None) -> bool:
         if locked is None:
             return False
         RetiredPublicId.objects.get_or_create(public_id=locked.public_id)
+        # The delete cascades past revoke_all, so clear live positions here.
+        live_hooks.sessions_ended(list(locked.sessions.values_list("pk", flat=True)))
+        for mission_id in MissionMember.objects.filter(
+            user=locked, state=MissionMember.State.ACTIVE
+        ).values_list("mission_id", flat=True):
+            live_hooks.member_left(mission_id, locked.public_id)
         locked.delete()
     return True
 
