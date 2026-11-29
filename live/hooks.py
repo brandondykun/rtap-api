@@ -56,6 +56,11 @@ def _broadcast(mission_id, change):
     )
 
 
+def broadcast(mission_id, change):
+    """Tell a mission's open phones about a store change (for callers outside the socket)."""
+    _broadcast(mission_id, change)
+
+
 def _close_mission_phones(mission_id, reason, public_id=None):
     from .consumers import CLOSE_MESSAGE, mission_group
 

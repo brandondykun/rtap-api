@@ -43,6 +43,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_started
 
   redis:
     image: redis:7
