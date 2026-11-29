@@ -1,19 +1,25 @@
 """Live positions in Redis, one marker per person.
 
-Each person in a mission has one hash, ``live:{mission}:person:{public_id}``, with a
-``pos:{session}`` field per phone (its last position, as JSON) and a ``holder`` field naming the
-phone whose position teammates see. Every change to a person runs as a WATCH/MULTI transaction on
-that one key, so two phones putting at once can't both become holder and only the caller whose
-transaction made a change reports it. (A Lua script would do the same, but fakeredis can't run Lua
-without the lupa package.)
+Keys:
 
-Two sets index the hashes: ``live:{mission}:people`` (people with a hash in that mission) and
-``live:session:{session}`` (the missions and people a phone shared as). Both may point at hashes
-that are already gone; readers skip those.
+- ``live:{mission}:pos:{public_id}:{session}``: one phone's last position (JSON). Only that phone's
+  own update writes it, with a TTL running out 15 minutes after its ``received_ms``, so no write by
+  another phone keeps it alive.
+- ``live:{mission}:person:{public_id}``: a hash with a ``phone:{session}`` field per phone, the
+  ``holder`` field naming the phone teammates see, and a ``rev`` counter bumped by every change. It
+  holds no position. Its TTL is the newest phone's expiry plus ``GRACE_MS``, so a sweep can still
+  see the holder and report ``Gone`` once the last position has expired.
+- ``live:{mission}:people`` and ``live:session:{session}``: indexes of people with a hash in a
+  mission, and of the missions and people a phone shared as. They hold ids only, and entries may
+  point at hashes that are already gone, which readers skip.
 
-Expiry and silence are decided from each position's ``received_ms`` against the caller's ``now_ms``.
-Redis TTLs only clean up keys nobody swept, so they run a minute past the 15-minute expiry: the
-sweep reports ``Gone`` first.
+Every change to a person runs as a WATCH/MULTI transaction on the person hash, and every
+transaction writes that hash. So two phones putting at once can't both become holder, and only the
+caller whose transaction made a change reports it. (A Lua script would do the same, but fakeredis
+can't run Lua without the lupa package.)
+
+Expiry and silence are decided from each position's ``received_ms`` against the caller's
+``now_ms``. A position past its 15 minutes counts as gone even if Redis hasn't dropped it yet.
 """
 
 import json
@@ -26,10 +32,11 @@ from django.conf import settings
 EXPIRE_MS = 900_000
 SILENT_MS = 60_000
 MIN_INTERVAL_MS = 1000
-KEY_TTL_MS = EXPIRE_MS + 60_000
+GRACE_MS = 60_000
 
 HOLDER = "holder"
-POS = "pos:"
+PHONE = "phone:"
+REV = "rev"
 
 
 class RateLimited(Exception):
@@ -64,6 +71,10 @@ def _person_key(mission_id, public_id):
     return f"live:{mission_id}:person:{public_id}"
 
 
+def _phone_key(mission_id, public_id, session_id):
+    return f"live:{mission_id}:pos:{public_id}:{session_id}"
+
+
 def _people_key(mission_id):
     return f"live:{mission_id}:people"
 
@@ -77,31 +88,50 @@ def _session_entry(mission_id, public_id):
 
 
 class _Person:
-    """A person's hash as read inside a transaction, with expired phones dropped."""
+    """A person's state as read inside a transaction, with expired phones set aside."""
 
-    def __init__(self, data, now_ms):
+    def __init__(self, pipe, mission_id, public_id, now_ms):
+        self.mission_id = mission_id
+        self.public_id = public_id
+        self.key = _person_key(mission_id, public_id)
+        data = pipe.hgetall(self.key)
         self.holder = data.get(HOLDER)
+        sessions = [field.removeprefix(PHONE) for field in data if field.startswith(PHONE)]
+        values = pipe.mget([self.phone_key(s) for s in sessions]) if sessions else []
         self.phones = {}
         self.expired = []
-        for field, value in data.items():
-            if not field.startswith(POS):
-                continue
-            session_id = field.removeprefix(POS)
-            position = Position(**json.loads(value))
-            if now_ms - position.received_ms >= EXPIRE_MS:
+        for session_id, value in zip(sessions, values, strict=True):
+            position = Position(**json.loads(value)) if value is not None else None
+            if position is None or now_ms - position.received_ms >= EXPIRE_MS:
                 self.expired.append(session_id)
             else:
                 self.phones[session_id] = position
 
-    def freshest(self, now_ms, within_ms=None):
-        """The most recently updated phone other than the holder (updated within ``within_ms``)."""
-        others = [
+    def phone_key(self, session_id):
+        return _phone_key(self.mission_id, self.public_id, session_id)
+
+    def resolve(self, now_ms):
+        """The phone that should hold the marker now (or None), by the holder rule.
+
+        The holder keeps the marker until it stops, expires or has been silent for 60 s. Then the
+        most recently updated other phone takes it if that phone was updated within 60 s. A silent
+        holder with no such phone stays shown; a stopped or expired one leaves nobody shown.
+        """
+        holder = self.phones.get(self.holder)
+        if holder is not None and now_ms - holder.received_ms < SILENT_MS:
+            return self.holder
+        fresh = [
             (position.received_ms, session_id)
             for session_id, position in self.phones.items()
-            if session_id != self.holder
-            and (within_ms is None or now_ms - position.received_ms < within_ms)
+            if session_id != self.holder and now_ms - position.received_ms < SILENT_MS
         ]
-        return max(others)[1] if others else None
+        if fresh:
+            return max(fresh)[1]
+        return self.holder if holder is not None else None
+
+    def shown(self):
+        position = self.phones.get(self.holder)
+        return Shown(self.public_id, position) if position is not None else None
 
 
 class LiveStore:
@@ -114,63 +144,53 @@ class LiveStore:
         self.client = client
 
     def put(self, mission_id, public_id, session_id, position, now_ms):
-        key = _person_key(mission_id, public_id)
-
         def update(pipe):
-            person = _Person(pipe.hgetall(key), now_ms)
+            person = _Person(pipe, mission_id, public_id, now_ms)
             stored = person.phones.get(session_id)
             if stored is not None:
                 if now_ms - stored.received_ms < MIN_INTERVAL_MS:
                     raise RateLimited
                 if position.at < stored.at:
                     return None
+            if session_id in person.expired:
+                person.expired.remove(session_id)
             person.phones[session_id] = position
-            holder = person.phones.get(person.holder)
-            takes_over = holder is None or now_ms - holder.received_ms >= SILENT_MS
-            if takes_over:
-                person.holder = session_id
+            person.holder = person.resolve(now_ms) or session_id
             pipe.multi()
-            self._write(pipe, key, mission_id, public_id, person, sessions=[session_id])
-            if person.holder == session_id:
-                return Shown(public_id, position)
-            return None
+            ttl = position.received_ms + EXPIRE_MS - now_ms
+            pipe.set(person.phone_key(session_id), json.dumps(asdict(position)), px=max(ttl, 1))
+            pipe.hset(person.key, PHONE + session_id, 1)
+            entry = _session_entry(mission_id, public_id)
+            pipe.sadd(_session_key(session_id), entry)
+            pipe.pexpire(_session_key(session_id), EXPIRE_MS + GRACE_MS)
+            pipe.sadd(_people_key(mission_id), public_id)
+            pipe.pexpire(_people_key(mission_id), EXPIRE_MS + GRACE_MS)
+            self._write(pipe, person, now_ms)
+            return Shown(public_id, position) if person.holder == session_id else None
 
-        return self.client.transaction(update, key, value_from_callable=True)
+        return self._transaction(mission_id, public_id, update)
 
     def stop(self, mission_id, public_id, session_id, now_ms):
-        key = _person_key(mission_id, public_id)
-
         def update(pipe):
-            person = _Person(pipe.hgetall(key), now_ms)
-            was_holder = person.holder == session_id
+            person = _Person(pipe, mission_id, public_id, now_ms)
             person.phones.pop(session_id, None)
-            change = None
-            if was_holder:
-                person.holder = person.freshest(now_ms, within_ms=SILENT_MS)
-                change = self._shown(public_id, person) or Gone(public_id)
-            pipe.multi()
-            pipe.hdel(key, POS + session_id)
-            pipe.srem(_session_key(session_id), _session_entry(mission_id, public_id))
-            self._write(pipe, key, mission_id, public_id, person)
-            return change
+            person.expired.append(session_id)
+            return self._settle(pipe, person, now_ms)
 
-        return self.client.transaction(update, key, value_from_callable=True)
+        return self._transaction(mission_id, public_id, update)
 
     def clear_member(self, mission_id, public_id):
-        key = _person_key(mission_id, public_id)
-
         def update(pipe):
-            data = pipe.hgetall(key)
-            sessions = [field.removeprefix(POS) for field in data if field.startswith(POS)]
+            person = _Person(pipe, mission_id, public_id, now_ms=0)
             pipe.multi()
-            pipe.delete(key)
+            pipe.delete(person.key)
             pipe.srem(_people_key(mission_id), public_id)
-            entry = _session_entry(mission_id, public_id)
-            for session_id in sessions:
-                pipe.srem(_session_key(session_id), entry)
-            return Gone(public_id) if data.get(HOLDER) else None
+            for session_id in [*person.phones, *person.expired]:
+                pipe.delete(person.phone_key(session_id))
+                pipe.srem(_session_key(session_id), _session_entry(mission_id, public_id))
+            return Gone(public_id) if person.holder else None
 
-        return self.client.transaction(update, key, value_from_callable=True)
+        return self._transaction(mission_id, public_id, update)
 
     def clear_session(self, session_id, now_ms):
         changes = []
@@ -179,19 +199,19 @@ class LiveStore:
             change = self.stop(mission_id, public_id, session_id, now_ms)
             if change is not None:
                 changes.append((mission_id, change))
-        self.client.delete(_session_key(session_id))
         return changes
 
     def clear_mission(self, mission_id):
         for public_id in self.client.smembers(_people_key(mission_id)):
             self.clear_member(mission_id, public_id)
-        self.client.delete(_people_key(mission_id))
 
     def snapshot(self, mission_id, now_ms):
+        """Each person's holder position, as the next sweep would leave it."""
         shown = []
         for public_id in self.client.smembers(_people_key(mission_id)):
-            person = _Person(self.client.hgetall(_person_key(mission_id, public_id)), now_ms)
-            if (change := self._shown(public_id, person)) is not None:
+            person = _Person(self.client, mission_id, public_id, now_ms)
+            person.holder = person.resolve(now_ms)
+            if (change := person.shown()) is not None:
                 shown.append(change)
         return shown
 
@@ -204,55 +224,47 @@ class LiveStore:
         return changes
 
     def _sweep_person(self, mission_id, public_id, now_ms):
-        key = _person_key(mission_id, public_id)
-
         def update(pipe):
-            person = _Person(pipe.hgetall(key), now_ms)
-            holder = person.phones.get(person.holder)
-            change = None
-            if person.holder is not None and holder is None:
-                # The holder expired: the freshest phone left takes over, however stale.
-                person.holder = person.freshest(now_ms)
-                change = self._shown(public_id, person) or Gone(public_id)
-            elif holder is not None and now_ms - holder.received_ms >= SILENT_MS:
-                if (fresh := person.freshest(now_ms, within_ms=SILENT_MS)) is not None:
-                    person.holder = fresh
-                    change = self._shown(public_id, person)
-            if change is None and not person.expired and person.phones:
+            person = _Person(pipe, mission_id, public_id, now_ms)
+            if person.resolve(now_ms) == person.holder and not person.expired and person.phones:
                 return None
-            pipe.multi()
-            self._write(pipe, key, mission_id, public_id, person)
-            return change
+            return self._settle(pipe, person, now_ms)
 
+        return self._transaction(mission_id, public_id, update)
+
+    def _transaction(self, mission_id, public_id, update):
+        key = _person_key(mission_id, public_id)
         return self.client.transaction(update, key, value_from_callable=True)
 
-    @staticmethod
-    def _shown(public_id, person):
-        position = person.phones.get(person.holder)
-        return Shown(public_id, position) if position is not None else None
+    def _settle(self, pipe, person, now_ms):
+        """Apply the holder rule, queue the new state and return the change teammates see."""
+        was_holder = person.holder
+        person.holder = person.resolve(now_ms)
+        pipe.multi()
+        self._write(pipe, person, now_ms)
+        if person.holder == was_holder:
+            return None
+        return person.shown() or Gone(person.public_id)
 
     @staticmethod
-    def _write(pipe, key, mission_id, public_id, person, sessions=()):
-        """Queue the person's new state; ``sessions`` are phones whose position changed."""
-        entry = _session_entry(mission_id, public_id)
+    def _write(pipe, person, now_ms):
+        """Queue the person's hash, dropping expired or stopped phones."""
+        entry = _session_entry(person.mission_id, person.public_id)
         for session_id in person.expired:
-            pipe.hdel(key, POS + session_id)
+            pipe.delete(person.phone_key(session_id))
+            pipe.hdel(person.key, PHONE + session_id)
             pipe.srem(_session_key(session_id), entry)
         if not person.phones:
-            pipe.delete(key)
-            pipe.srem(_people_key(mission_id), public_id)
+            pipe.delete(person.key)
+            pipe.srem(_people_key(person.mission_id), person.public_id)
             return
-        for session_id in sessions:
-            pipe.hset(key, POS + session_id, json.dumps(asdict(person.phones[session_id])))
-            pipe.sadd(_session_key(session_id), entry)
-            pipe.pexpire(_session_key(session_id), KEY_TTL_MS)
         if person.holder is None:
-            pipe.hdel(key, HOLDER)
+            pipe.hdel(person.key, HOLDER)
         else:
-            pipe.hset(key, HOLDER, person.holder)
-        pipe.pexpire(key, KEY_TTL_MS)
-        pipe.sadd(_people_key(mission_id), public_id)
-        pipe.pexpire(_people_key(mission_id), KEY_TTL_MS)
+            pipe.hset(person.key, HOLDER, person.holder)
+        pipe.hincrby(person.key, REV, 1)
+        newest = max(position.received_ms for position in person.phones.values())
+        pipe.pexpire(person.key, newest + EXPIRE_MS + GRACE_MS - now_ms)
 
 
 @cache
