@@ -34,6 +34,8 @@ services:
       POWERSYNC_URL: ${POWERSYNC_URL:-http://localhost:8090}
       EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
       DJANGO_ADMIN_PATH: admin/
+      REDIS_URL: redis://redis:6379/0
+      LIVE_LOCATIONS_ENABLED: "true"
     ports:
       - "8080:8080"
     volumes:
@@ -41,6 +43,35 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  redis:
+    image: redis:7
+
+  # Websocket server for live locations; same code and settings as web, served by uvicorn.
+  live:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8081
+    environment:
+      DJANGO_DEBUG: "true"
+      DJANGO_SECRET_KEY: dev-insecure-secret-key
+      DJANGO_ALLOWED_HOSTS: "*"
+      DATABASE_URL: postgres://rtap:rtap@db:5432/rtap
+      DRF_NUM_PROXIES: "0"
+      JWT_ALLOW_DEV_KEY: "true"
+      REDIS_URL: redis://redis:6379/0
+      LIVE_LOCATIONS_ENABLED: "true"
+    ports:
+      - "8081:8081"
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
   # One-shot: creates PowerSync's storage database next to the app database.
   powersync-setup:

@@ -45,11 +45,13 @@ INSTALLED_APPS = [
     # Third party
     "rest_framework",
     "drf_spectacular",
+    "channels",
     # Local
     "core",
     "accounts",
     "missions",
     "subscriptions",
+    "live",
 ]
 
 MIDDLEWARE = [
@@ -194,6 +196,20 @@ SYNC_TOKEN_MINUTES = int(os.environ.get("SYNC_TOKEN_MINUTES", "5"))
 
 # Development only: lets a confirmed user turn a test subscription on and off.
 SUBSCRIPTION_TEST_GRANTS = env_bool("SUBSCRIPTION_TEST_GRANTS", False)
+
+# Live locations: members of a shared mission see each other over a websocket (uvicorn serves
+# ASGI). Redis carries the channel layer and the position store; without REDIS_URL the channel
+# layer stays in process, which is only right for tests and a single local process.
+LIVE_LOCATIONS_ENABLED = env_bool("LIVE_LOCATIONS_ENABLED", False)
+REDIS_URL = os.environ.get("REDIS_URL") or None
+ASGI_APPLICATION = "config.asgi.application"
+CHANNEL_LAYERS = {
+    "default": (
+        {"BACKEND": "channels_redis.core.RedisChannelLayer", "CONFIG": {"hosts": [REDIS_URL]}}
+        if REDIS_URL
+        else {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+    )
+}
 
 # App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
 # internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.

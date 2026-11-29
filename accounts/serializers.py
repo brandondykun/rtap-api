@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import serializers
@@ -12,6 +13,9 @@ from .models import User
 class UserSerializer(serializers.ModelSerializer):
     email_confirmed = serializers.BooleanField(read_only=True)
     subscription = serializers.SerializerMethodField()
+    live_locations = serializers.SerializerMethodField(
+        help_text="Whether live locations are switched on for this server."
+    )
     subscription_ended_at = serializers.SerializerMethodField(
         help_text="When the user's most recent subscription that has ended ended; null if none has."
     )
@@ -39,8 +43,13 @@ class UserSerializer(serializers.ModelSerializer):
             "date_joined",
             "subscription",
             "subscription_ended_at",
+            "live_locations",
         ]
         read_only_fields = ["id", "email", "public_id", "date_joined"]
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_live_locations(self, obj):
+        return settings.LIVE_LOCATIONS_ENABLED
 
     @extend_schema_field(SubscriptionSerializer(allow_null=True))
     def get_subscription(self, obj):

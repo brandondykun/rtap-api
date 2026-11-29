@@ -90,3 +90,9 @@ def test_patch_too_long(auth_client, field, limit, label):
 def test_get_me_has_blank_names_by_default(auth_client):
     data = auth_client.get(reverse("me")).data
     assert (data["first_name"], data["last_name"], data["rank"]) == ("", "", "")
+
+
+def test_me_reports_live_locations_setting(auth_client, settings):
+    assert auth_client.get(reverse("me")).json()["live_locations"] is False
+    settings.LIVE_LOCATIONS_ENABLED = True
+    assert auth_client.get(reverse("me")).json()["live_locations"] is True
