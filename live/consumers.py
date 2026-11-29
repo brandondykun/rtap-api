@@ -2,14 +2,28 @@
 
 The app's messages and the close codes are in ``live.protocol``. A connection goes:
 
-1. Accepted, then closed with ``live_unavailable`` unless ``LIVE_LOCATIONS_ENABLED``.
+1. Accepted, then closed with ``live_unavailable`` unless ``LIVE_LOCATIONS_ENABLED`` and Redis
+   (``REDIS_URL``) is configured.
 2. The first message must be ``auth`` within ``AUTH_TIMEOUT_S`` (else ``auth_timeout``). It is
    checked by ``live.access.check``; a refusal closes with its reason.
 3. Joined: the consumer joins the mission and session groups, sends the snapshot, and from then on
    re-checks access every ``RECHECK_S`` and on each position, and sweeps the mission's positions
    every ``SWEEP_S`` (that sweep is what reports ``gone`` once a person's last phone expires).
-4. Leaving (any close, by either side): this phone's position is stopped and the change broadcast,
-   so a second phone of the same person takes the marker at once.
+4. Leaving: how this phone's position goes depends on why the connection ended, and any change
+   is broadcast.
+
+   - Stopped (deleted; a second phone updated within 60 s takes the marker, else ``gone``): an
+     explicit ``stop`` message (the connection stays open), and every close that ends the phone's
+     access (``ACCESS_ENDED``): a re-check or a position's check refusing, and a ``live.close``
+     from the lifecycle hooks (member left, mission ended, session revoked), which also clear the
+     store themselves.
+   - Released (``LiveStore.release``): the app disconnecting or the connection dropping
+     (app backgrounded or closed, signal lost, ping timeout), and server closes that don't end
+     access (``bad_message``, ``internal_error``). A second phone updated within 60 s takes the
+     marker at once; otherwise the position stays, so teammates see it go silent after 60 s and
+     ``gone`` once it expires after 15 minutes (reported by the sweep).
+   - Nothing to clear: closes before the phone authenticated (``live_unavailable``,
+     ``auth_timeout``, an auth refusal).
 
 Channel layer groups and their messages:
 
@@ -34,11 +48,21 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
 from . import access, protocol
-from .store import Position, RateLimited, Shown, get_store
+from .store import LiveUnavailable, Position, RateLimited, Shown, get_store
 
 AUTH_TIMEOUT_S = 10
 RECHECK_S = 60
 SWEEP_S = 10
+
+# Closing for one of these ends the phone's access: its position is stopped, not released.
+ACCESS_ENDED = frozenset(
+    {
+        protocol.TOKEN_INVALID,
+        protocol.SESSION_REVOKED,
+        protocol.NOT_A_MEMBER,
+        protocol.SUBSCRIPTION_REQUIRED,
+    }
+)
 
 CHANGE_MESSAGE = "live.change"
 CLOSE_MESSAGE = "live.close"
@@ -77,11 +101,18 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         self.grant = None
         self.store = None
         self.closing = False
+        self.ending = False
         self.left = False
         self.tasks = []
         self.mission_id = _mission_id(self.scope)
         await self.accept()
         if not settings.LIVE_LOCATIONS_ENABLED:
+            await self._close(protocol.LIVE_UNAVAILABLE)
+            return
+        try:
+            self.store = get_store()
+        except LiveUnavailable:
+            logger.error("LIVE_LOCATIONS_ENABLED is on but REDIS_URL is unset")
             await self._close(protocol.LIVE_UNAVAILABLE)
             return
         self._start(self._auth_timeout())
@@ -97,7 +128,7 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         try:
             await self._handle(text_data)
         except Exception:
-            # Close through _close so this phone's position is still cleared.
+            # Close through _close so this phone still leaves its groups and releases.
             logger.exception("Live message handling failed")
             await self._close(protocol.INTERNAL_ERROR)
 
@@ -139,15 +170,20 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
     async def _authenticate(self, token):
         self._cancel_tasks()
         result = await database_sync_to_async(access.check)(token, self.mission_id)
+        if self.closing:
+            # The socket closed while access was checked: join nothing, send nothing.
+            return
         if isinstance(result, access.Refused):
             await self._close(result.reason)
             return
-        self.grant = result
-        self.store = get_store()
         # Join before reading the snapshot so no change falls between the two; group messages
         # wait until this handler returns, so the snapshot still goes first.
         await self.channel_layer.group_add(mission_group(self.mission_id), self.channel_name)
         await self.channel_layer.group_add(session_group(result.session_id), self.channel_name)
+        if self.closing:
+            await self._discard_groups(result)
+            return
+        self.grant = result
         now = now_ms()
         shown = await _store_call(self.store.snapshot)(self.mission_id, now)
         members = [
@@ -163,14 +199,12 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         if await self._recheck():
             return
         now = now_ms()
-        if protocol.is_future(message, now):
-            return
         position = Position(
             lat=message.lat,
             lon=message.lon,
             heading=message.heading,
             accuracy=message.accuracy,
-            at=message.at,
+            at=protocol.clamped_at(message, now),
             received_ms=now,
         )
         grant = self.grant
@@ -182,9 +216,9 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             )
         except RateLimited:
             return
-        if self.closing:
-            # A re-check closed the phone while the put ran, so its stop may have come first:
-            # stop again rather than leave this position stored or broadcast.
+        if self.closing and self.ending:
+            # A re-check ended access while the put ran, so its stop may have come first: stop
+            # again rather than leave this position stored or broadcast.
             await self._stop()
             return
         await self._broadcast([change], now)
@@ -222,34 +256,36 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             )
 
     async def _leave(self):
-        """Stop this phone's position, broadcast the result and leave the groups (once)."""
+        """Stop (access ended) or release this phone's position, broadcast the result and leave
+        the groups (once)."""
         if self.grant is None or self.left:
             return
         self.left = True
         grant = self.grant
+        leave = self.store.stop if self.ending else self.store.release
         try:
             now = now_ms()
-            change = await _store_call(self.store.stop)(
+            change = await _store_call(leave)(
                 self.mission_id, grant.public_id, grant.session_id, now
             )
             await self._broadcast([change], now)
         finally:
-            await self.channel_layer.group_discard(
-                mission_group(self.mission_id), self.channel_name
-            )
-            await self.channel_layer.group_discard(
-                session_group(grant.session_id), self.channel_name
-            )
+            await self._discard_groups(grant)
+
+    async def _discard_groups(self, grant):
+        await self.channel_layer.group_discard(mission_group(self.mission_id), self.channel_name)
+        await self.channel_layer.group_discard(session_group(grant.session_id), self.channel_name)
 
     async def _close(self, reason, code=None):
         if self.closing:
             return
         self.closing = True
+        self.ending = reason in ACCESS_ENDED
         self._cancel_tasks()
         try:
             await self._leave()
         except Exception:
-            logger.exception("Clearing a closed live phone's position failed")
+            logger.exception("Leaving a closed live phone's position failed")
         finally:
             await self.close(code=code or protocol.CLOSE_CODES[reason], reason=reason)
 

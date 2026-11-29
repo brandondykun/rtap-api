@@ -5,6 +5,7 @@ from channels.layers import get_channel_layer
 from django.test import override_settings
 
 from live import hooks, views
+from live import store as store_module
 from live.store import LiveStore
 from missions.tests.conftest import client_for, make_mission, make_user
 from subscriptions.models import Subscription
@@ -65,10 +66,11 @@ def test_post_position_broadcasts(mission, bob, live):
     assert live.snapshot(str(mission.id), T)[0].public_id == bob.public_id
 
 
-def test_post_future_fix_ignored(mission, live):
+def test_post_future_fix_clamped_to_server_now(mission, live):
     response = client_for(mission.owner).post(url(mission), body(at=T + 31_000), format="json")
     assert response.status_code == 204
-    assert live.snapshot(str(mission.id), T) == []
+    [stored] = live.snapshot(str(mission.id), T)
+    assert stored.position.at == T
 
 
 def test_post_invalid_400(mission, bob):
@@ -130,6 +132,18 @@ def test_delete_needs_auth(api_client):
 def test_endpoints_503_when_off(mission, bob):
     client = client_for(bob)
     with override_settings(LIVE_LOCATIONS_ENABLED=False):
+        post = client.post(url(mission), body(), format="json")
+        delete = client.delete("/api/v1/live/position/")
+    for response in (post, delete):
+        assert response.status_code == 503
+        assert response.json()["code"] == "live_unavailable"
+
+
+def test_endpoints_503_without_redis(monkeypatch, mission, bob):
+    """Switched on without REDIS_URL: unavailable, not a server error."""
+    monkeypatch.setattr(views, "get_store", store_module.get_store)
+    client = client_for(bob)
+    with override_settings(REDIS_URL=None):
         post = client.post(url(mission), body(), format="json")
         delete = client.delete("/api/v1/live/position/")
     for response in (post, delete):

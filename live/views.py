@@ -16,12 +16,19 @@ from subscriptions.access import require_subscription
 
 from . import hooks, protocol
 from .serializers import PositionSerializer
-from .store import Position, RateLimited, get_store
+from .store import LiveUnavailable, Position, RateLimited, get_store
 
 
 def _require_enabled():
     if not settings.LIVE_LOCATIONS_ENABLED:
         raise ApiError(protocol.LIVE_UNAVAILABLE, "Live locations are switched off.", 503)
+
+
+def _store():
+    try:
+        return get_store()
+    except LiveUnavailable:
+        raise ApiError(protocol.LIVE_UNAVAILABLE, "Live locations are unavailable.", 503) from None
 
 
 def _now_ms() -> int:
@@ -33,11 +40,12 @@ class PositionView(APIView):
         tags=["Live"],
         summary="Send this phone's live position to a mission",
         description=(
-            "Same checks and rules as the live socket's `position` message. 204 when accepted,"
-            " and also when the fix is more than 30 seconds ahead of the server's clock (ignored)."
+            "Same checks and rules as the live socket's `position` message. 204 when accepted."
+            " A fix more than 30 seconds ahead of the server's clock is stored at the server's"
+            " time."
             " 404 when not an active member, 403 `subscription_required`, 429 `rate_limited` when"
             " sending faster than once a second per mission, 503 `live_unavailable` when live"
-            " locations are off."
+            " locations are off or unavailable."
         ),
         request=PositionSerializer,
         responses={204: None, **error_responses(400, 401, 403, 404, 429, 503)},
@@ -53,19 +61,18 @@ class PositionView(APIView):
             raise serializers.ValidationError(
                 {"non_field_errors": ["Not a valid position."]}
             ) from None
+        store = _store()
         now = _now_ms()
-        if protocol.is_future(message, now):
-            return Response(status=status.HTTP_204_NO_CONTENT)
         position = Position(
             lat=message.lat,
             lon=message.lon,
             heading=message.heading,
             accuracy=message.accuracy,
-            at=message.at,
+            at=protocol.clamped_at(message, now),
             received_ms=now,
         )
         try:
-            change = get_store().put(
+            change = store.put(
                 str(mission.id),
                 request.user.public_id,
                 str(request.session_obj.id),
@@ -86,13 +93,13 @@ class ClearPositionView(APIView):
         description=(
             "Clears the calling session's live positions everywhere and tells each mission's"
             " members. Needs no subscription, so turning sharing off always works. 503"
-            " `live_unavailable` when live locations are off."
+            " `live_unavailable` when live locations are off or unavailable."
         ),
         request=None,
         responses={204: None, **error_responses(401, 503)},
     )
     def delete(self, request):
         _require_enabled()
-        for mission_id, change in get_store().clear_session(str(request.session_obj.id), _now_ms()):
+        for mission_id, change in _store().clear_session(str(request.session_obj.id), _now_ms()):
             hooks.broadcast(mission_id, change)
         return Response(status=status.HTTP_204_NO_CONTENT)

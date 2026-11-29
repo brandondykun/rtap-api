@@ -102,7 +102,10 @@ services:
     instance_count: 1
     instance_size_slug: apps-s-1vcpu-0.5gb
     routes:
+      # Keep the prefix: App Platform strips a route's path by default, so /ws/v1/live/ would
+      # reach uvicorn as /v1/live/ and match no websocket route.
       - path: /ws
+        preserve_path_prefix: true
     health_check:
       port: 8080
     envs:

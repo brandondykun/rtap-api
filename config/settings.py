@@ -203,13 +203,22 @@ SUBSCRIPTION_TEST_GRANTS = env_bool("SUBSCRIPTION_TEST_GRANTS", False)
 LIVE_LOCATIONS_ENABLED = env_bool("LIVE_LOCATIONS_ENABLED", False)
 REDIS_URL = os.environ.get("REDIS_URL") or None
 ASGI_APPLICATION = "config.asgi.application"
-CHANNEL_LAYERS = {
-    "default": (
-        {"BACKEND": "channels_redis.core.RedisChannelLayer", "CONFIG": {"hosts": [REDIS_URL]}}
-        if REDIS_URL
-        else {"BACKEND": "channels.layers.InMemoryChannelLayer"}
-    )
-}
+
+
+def channel_layers(redis_url):
+    """The channel layer: Redis when there is one, with socket timeouts so a Redis that stops
+    answering fails calls instead of hanging them. Reads get 10 s because channels_redis blocks on
+    Redis for up to 5 s waiting for a message; a shorter read timeout would fail every idle wait.
+    """
+    if not redis_url:
+        return {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
+    host = {"address": redis_url, "socket_connect_timeout": 2, "socket_timeout": 10}
+    return {
+        "default": {"BACKEND": "channels_redis.core.RedisChannelLayer", "CONFIG": {"hosts": [host]}}
+    }
+
+
+CHANNEL_LAYERS = channel_layers(REDIS_URL)
 
 # App Platform redirects HTTP->HTTPS at its edge; SECURE_SSL_REDIRECT would break its
 # internal plain-HTTP health checks. HSTS can be enabled once the custom domain is final.

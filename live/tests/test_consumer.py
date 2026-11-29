@@ -12,6 +12,7 @@ from django.utils import timezone
 from accounts.models import Session
 from accounts.sessions import revoke, start_session
 from live import access, consumers
+from live import store as store_module
 from live.store import Position
 from missions.models import MissionMember
 from missions.tests.conftest import make_mission, make_user
@@ -132,6 +133,51 @@ async def test_setting_off_4005(mission, alice):
         assert await phone.closed() == (4005, "live_unavailable")
 
 
+async def test_no_redis_url_4005(monkeypatch, mission, alice):
+    """Switched on without Redis: refuse as unavailable rather than fail into a 1011 loop."""
+    monkeypatch.setattr(consumers, "get_store", store_module.get_store)
+    with override_settings(REDIS_URL=None):
+        phone = await open_phone(mission.id, await token(alice))
+        assert await phone.closed() == (4005, "live_unavailable")
+
+
+async def test_authenticate_finishing_after_disconnect_joins_nothing(monkeypatch, mission, alice):
+    """The socket closed while access was being checked: no groups joined, no snapshot sent."""
+    grant = await database_sync_to_async(access.check)(await token(alice), str(mission.id))
+    consumer = consumers.LiveConsumer()
+    consumer.scope = {"query_string": f"mission={mission.id}".encode()}
+    consumer.grant = None
+    consumer.closing = False
+    consumer.left = False
+    consumer.tasks = []
+    consumer.mission_id = str(mission.id)
+    consumer.channel_name = "test-channel"
+    consumer.channel_layer = get_channel_layer()
+
+    def check_then_disconnect(*args):
+        consumer.closing = True  # disconnect() ran while the check was in its thread
+        return grant
+
+    joined_groups, sent = [], []
+
+    async def group_add(group, channel):
+        joined_groups.append(group)
+
+    async def send_json(content, close=False):
+        sent.append(content)
+
+    monkeypatch.setattr(access, "check", check_then_disconnect)
+    monkeypatch.setattr(consumer.channel_layer, "group_add", group_add)
+    consumer.send_json = send_json
+    try:
+        await consumer._authenticate("token")
+    finally:
+        consumer._cancel_tasks()
+    assert joined_groups == []
+    assert sent == []
+    assert consumer.grant is None
+
+
 @pytest.mark.parametrize(
     "message",
     [
@@ -204,17 +250,24 @@ async def test_position_missing_field_4007(clock, mission, alice):
     assert await phone.closed() == (4007, "bad_message")
 
 
-async def test_future_at_rejected(clock, store, mission, alice, bob):
-    """A fix more than 30 s ahead (a fast phone clock) is dropped; the socket stays open."""
+async def test_future_at_clamped_to_server_now(clock, store, mission, alice, bob):
+    """A fix more than 30 s ahead (a fast phone clock) is stored at the server's now."""
     watcher = await joined(mission, await token(bob))
     phone = await joined(mission, await token(alice))
     await phone.send(fix(T + 30_001))
-    await phone.nothing()
-    await watcher.nothing()
-    assert store.snapshot(str(mission.id), T) == []
-    # A later valid position (30 s ahead is still allowed) goes through as usual.
-    await phone.send(fix(T + 30_000))
     assert await watcher.receive() == shown(alice.public_id)
+    [stored] = store.snapshot(str(mission.id), T)
+    assert stored.position.at == T
+    # The same fast clock keeps sharing: each clamped fix is newer than the last.
+    clock.advance(1000)
+    await phone.send(fix(clock.ms + 30_001, lat=52))
+    assert await watcher.receive() == shown(alice.public_id, lat=52)
+    # Up to 30 s ahead is kept as sent.
+    clock.advance(1000)
+    await phone.send(fix(clock.ms + 30_000, lat=53))
+    assert await watcher.receive() == shown(alice.public_id, lat=53)
+    [stored] = store.snapshot(str(mission.id), clock.ms)
+    assert stored.position.at == clock.ms + 30_000
 
 
 async def test_session_group_close_message_closes(mission, alice):
@@ -320,8 +373,55 @@ async def test_disconnect_hands_over(clock, mission, alice, bob):
     await watcher.nothing()
     await first.disconnect()
     assert await watcher.receive() == shown(alice.public_id, lat=52)
+    # The last phone dropping keeps its position: teammates see it go silent, not vanish.
     await second.disconnect()
+    await watcher.nothing()
+
+
+async def test_disconnect_of_last_phone_keeps_position_until_expiry(
+    monkeypatch, clock, store, mission, alice, bob
+):
+    monkeypatch.setattr(consumers, "SWEEP_S", 0.05)
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    await phone.disconnect()
+    await watcher.nothing()
+    # Sweeps keep it shown (silent after 60 s) ...
+    clock.advance(61_000)
+    await watcher.nothing()
+    assert store.snapshot(str(mission.id), clock.ms)[0].public_id == alice.public_id
+    # ... until its 15 minutes run out.
+    clock.advance(900_000 - 61_000)
     assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    await watcher.nothing()
+
+
+async def test_disconnect_hands_over_to_fresh_other_phone_at_once(clock, mission, alice, bob):
+    watcher = await joined(mission, await token(bob))
+    first = await joined(mission, await token(alice))
+    second = await joined(mission, await token(alice))
+    await second.send(fix(T, lat=52))
+    assert await watcher.receive() == shown(alice.public_id, lat=52)
+    clock.advance(30_000)
+    await first.send(fix(clock.ms))
+    await watcher.nothing()  # the second phone still holds
+    clock.advance(1000)
+    await second.disconnect()
+    assert await watcher.receive() == shown(alice.public_id, age=1000)
+
+
+async def test_bad_message_close_keeps_position(clock, store, mission, alice, bob):
+    """Only an end of access deletes: a protocol error releases like a dropped connection."""
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    await phone.send({"type": "nope"})
+    assert await phone.closed() == (4007, "bad_message")
+    await watcher.nothing()
+    assert store.snapshot(str(mission.id), T)[0].public_id == alice.public_id
 
 
 async def test_sweep_handover_broadcast(monkeypatch, clock, mission, alice, bob):
@@ -355,6 +455,18 @@ async def test_recheck_closes_when_subscription_ends(monkeypatch, mission, alice
         )
     )()
     assert await phone.closed() == (4004, "subscription_required")
+
+
+async def test_recheck_refusal_sends_gone(monkeypatch, clock, store, mission, alice, bob):
+    monkeypatch.setattr(consumers, "RECHECK_S", 0.05)
+    watcher = await joined(mission, await token(bob))
+    phone = await joined(mission, await token(alice))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(alice.public_id)
+    await end_subscription(alice)
+    assert await phone.closed() == (4004, "subscription_required")
+    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    assert store.snapshot(str(mission.id), T) == []
 
 
 async def test_position_rechecks_membership(clock, mission, bob):
@@ -426,7 +538,7 @@ async def test_recheck_refusal_racing_a_position_leaves_nothing(
     assert store.snapshot(str(mission.id), T) == []
 
 
-async def test_store_error_closes_and_clears_position(
+async def test_store_error_closes_and_keeps_position(
     monkeypatch, clock, store, mission, alice, bob
 ):
     watcher = await joined(mission, await token(bob))
@@ -441,11 +553,12 @@ async def test_store_error_closes_and_clears_position(
     clock.advance(1000)
     await phone.send(fix(clock.ms))
     assert await phone.closed() == (1011, "internal_error")
-    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
-    assert store.snapshot(str(mission.id), clock.ms) == []
+    # A server fault isn't an end of access: the app reconnects, and meanwhile stays shown.
+    await watcher.nothing()
+    assert store.snapshot(str(mission.id), clock.ms)[0].public_id == alice.public_id
 
 
-async def test_recheck_error_closes_and_clears_position(
+async def test_recheck_error_closes_and_keeps_position(
     monkeypatch, clock, store, mission, alice, bob
 ):
     watcher = await joined(mission, await token(bob))
@@ -460,5 +573,5 @@ async def test_recheck_error_closes_and_clears_position(
     clock.advance(1000)
     await phone.send(fix(clock.ms))
     assert await phone.closed() == (1011, "internal_error")
-    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
-    assert store.snapshot(str(mission.id), clock.ms) == []
+    await watcher.nothing()
+    assert store.snapshot(str(mission.id), clock.ms)[0].public_id == alice.public_id

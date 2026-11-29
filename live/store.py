@@ -39,6 +39,10 @@ PHONE = "phone:"
 REV = "rev"
 
 
+class LiveUnavailable(RuntimeError):
+    """Live locations are on but have no Redis to use (``REDIS_URL`` unset)."""
+
+
 class RateLimited(Exception):
     """The phone sent its previous position under a second ago; nothing was stored."""
 
@@ -179,6 +183,28 @@ class LiveStore:
 
         return self._transaction(mission_id, public_id, update)
 
+    def release(self, mission_id, public_id, session_id, now_ms):
+        """The phone's connection ended without a stop (app closed, signal lost).
+
+        If another phone of the person was updated within 60 s, this phone is dropped as by
+        ``stop``, so that phone takes the marker at once. Otherwise nothing changes: the position
+        stays stored and shown, goes silent after 60 s and is gone once it expires.
+        """
+
+        def update(pipe):
+            person = _Person(pipe, mission_id, public_id, now_ms)
+            fresh = any(
+                other != session_id and now_ms - position.received_ms < SILENT_MS
+                for other, position in person.phones.items()
+            )
+            if not fresh:
+                return None
+            person.phones.pop(session_id, None)
+            person.expired.append(session_id)
+            return self._settle(pipe, person, now_ms)
+
+        return self._transaction(mission_id, public_id, update)
+
     def clear_member(self, mission_id, public_id):
         def update(pipe):
             person = _Person(pipe, mission_id, public_id, now_ms=0)
@@ -267,13 +293,22 @@ class LiveStore:
         pipe.pexpire(person.key, newest + EXPIRE_MS + GRACE_MS - now_ms)
 
 
+# A Redis that stops answering fails the call in seconds instead of hanging the caller.
+SOCKET_TIMEOUT_S = 2
+
+
 @cache
 def _client(url):
-    return redis.Redis.from_url(url, decode_responses=True)
+    return redis.Redis.from_url(
+        url,
+        decode_responses=True,
+        socket_connect_timeout=SOCKET_TIMEOUT_S,
+        socket_timeout=SOCKET_TIMEOUT_S,
+    )
 
 
 def get_store():
     """The store on ``settings.REDIS_URL``; one client (and connection pool) per URL."""
     if not settings.REDIS_URL:
-        raise RuntimeError("Live positions need REDIS_URL")
+        raise LiveUnavailable("Live positions need REDIS_URL")
     return LiveStore(_client(settings.REDIS_URL))

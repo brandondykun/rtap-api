@@ -5,8 +5,8 @@ From the app (JSON text frames):
 - ``{"type": "auth", "token": "<access token>"}``: first, within 10 s of connecting.
 - ``{"type": "position", "lat", "lon", "heading", "accuracy", "at"}``: lat -90..90, lon -180..180,
   heading null or 0 <= h < 360 (true degrees), accuracy >= 0 (m), ``at`` the fix time as an int
-  (ms since epoch). A position more than 30 s ahead of the server's clock (see ``is_future``) is
-  dropped without closing, so a phone with a fast clock isn't disconnected in a loop.
+  (ms since epoch). A position more than 30 s ahead of the server's clock is stored with the
+  server's now as its ``at`` (see ``clamped_at``), so a phone with a fast clock still shares.
 - ``{"type": "stop"}``: sharing turned off on this phone; the connection stays open.
 
 To the app:
@@ -121,9 +121,9 @@ def parse(text) -> Message:
     raise BadMessage
 
 
-def is_future(message: PositionIn, now_ms) -> bool:
-    """The fix time is beyond the allowed clock skew; the consumer ignores such a position."""
-    return message.at > now_ms + MAX_FUTURE_MS
+def clamped_at(message: PositionIn, now_ms) -> int:
+    """The fix time to store: as sent, or the server's now when beyond the allowed clock skew."""
+    return now_ms if message.at > now_ms + MAX_FUTURE_MS else message.at
 
 
 def member(public_id, position, now_ms) -> dict:

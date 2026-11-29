@@ -8,9 +8,11 @@ from django.test import override_settings
 from live.store import (
     Gone,
     LiveStore,
+    LiveUnavailable,
     Position,
     RateLimited,
     Shown,
+    _client,
     _person_key,
     _phone_key,
     get_store,
@@ -103,6 +105,66 @@ def test_stop_non_holder_changes_nothing(store):
     assert store.snapshot(M, now_ms=T + 2000) == [Shown("p1", a)]
     # B's position is gone, so A stopping has nothing to hand over to.
     assert store.stop(M, "p1", "A", now_ms=T + 3000) == Gone("p1")
+
+
+def test_release_holder_hands_over_to_fresh_other(store):
+    b = pos(T + 10_000, lat=52.0)
+    store.put(M, "p1", "A", pos(T + 20_000), now_ms=T + 20_000)
+    store.put(M, "p1", "B", b, now_ms=T + 10_000)
+    assert store.release(M, "p1", "A", now_ms=T + 30_000) == Shown("p1", b)
+    assert store.snapshot(M, now_ms=T + 30_000) == [Shown("p1", b)]
+    # The released phone is dropped, so it can't take the marker back.
+    assert store.release(M, "p1", "A", now_ms=T + 31_000) is None
+    assert store.stop(M, "p1", "B", now_ms=T + 32_000) == Gone("p1")
+
+
+def test_release_last_phone_keeps_it_until_expiry(store):
+    a = pos(T)
+    store.put(M, "p1", "A", a, now_ms=T)
+    assert store.release(M, "p1", "A", now_ms=T + 1000) is None
+    assert store.snapshot(M, now_ms=T + 1000) == [Shown("p1", a)]
+    assert store.sweep(M, now_ms=T + 61_000) == []
+    assert store.snapshot(M, now_ms=T + 61_000) == [Shown("p1", a)]
+    assert store.sweep(M, now_ms=T + 900_000) == [Gone("p1")]
+    assert store.snapshot(M, now_ms=T + 900_000) == []
+
+
+def test_release_holder_without_fresh_other_keeps_holder(store):
+    a = pos(T + 1000)
+    store.put(M, "p1", "A", a, now_ms=T + 1000)
+    store.put(M, "p1", "B", pos(T), now_ms=T)  # B goes silent
+    assert store.release(M, "p1", "A", now_ms=T + 60_000) is None
+    assert store.snapshot(M, now_ms=T + 60_000) == [Shown("p1", a)]
+
+
+def test_release_non_holder_changes_nothing(store):
+    a = pos(T)
+    store.put(M, "p1", "A", a, now_ms=T)
+    store.put(M, "p1", "B", pos(T + 1000), now_ms=T + 1000)
+    assert store.release(M, "p1", "B", now_ms=T + 2000) is None
+    assert store.snapshot(M, now_ms=T + 2000) == [Shown("p1", a)]
+
+
+def test_concurrent_releases_hand_over_once():
+    server = fakeredis.FakeServer()
+    first = LiveStore(fakeredis.FakeRedis(server=server, decode_responses=True))
+    second = LiveStore(fakeredis.FakeRedis(server=server, decode_responses=True))
+    b = pos(T + 1000, lat=52.0)
+    first.put(M, "p1", "A", pos(T), now_ms=T)
+    first.put(M, "p1", "B", b, now_ms=T + 1000)
+    results = []
+    barrier = threading.Barrier(2)
+
+    def release(live_store):
+        barrier.wait()
+        results.append(live_store.release(M, "p1", "A", now_ms=T + 2000))
+
+    threads = [threading.Thread(target=release, args=(s,)) for s in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(results, key=repr) == sorted([Shown("p1", b), None], key=repr)
 
 
 def test_silent_holder_hands_over_after_60s(store):
@@ -326,5 +388,12 @@ def test_get_store_builds_from_redis_url():
 
 @override_settings(REDIS_URL=None)
 def test_get_store_needs_redis_url():
-    with pytest.raises(RuntimeError, match="REDIS_URL"):
+    with pytest.raises(LiveUnavailable, match="REDIS_URL"):
         get_store()
+
+
+def test_client_has_socket_timeouts():
+    """A Redis that stops answering fails a call within seconds instead of hanging it."""
+    kwargs = _client("redis://localhost:6379/9").connection_pool.connection_kwargs
+    assert kwargs["socket_connect_timeout"] == 2
+    assert kwargs["socket_timeout"] == 2
