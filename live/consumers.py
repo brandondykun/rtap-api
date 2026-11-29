@@ -94,7 +94,7 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         if self.closing:
             return
         try:
-            message = protocol.parse(text_data, now_ms())
+            message = protocol.parse(text_data)
         except protocol.BadMessage:
             await self._close(protocol.BAD_MESSAGE)
             return
@@ -149,6 +149,8 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         if await self._recheck():
             return
         now = now_ms()
+        if protocol.is_future(message, now):
+            return
         position = Position(
             lat=message.lat,
             lon=message.lon,

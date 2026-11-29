@@ -5,7 +5,8 @@ From the app (JSON text frames):
 - ``{"type": "auth", "token": "<access token>"}``: first, within 10 s of connecting.
 - ``{"type": "position", "lat", "lon", "heading", "accuracy", "at"}``: lat -90..90, lon -180..180,
   heading null or 0 <= h < 360 (true degrees), accuracy >= 0 (m), ``at`` the fix time as an int
-  (ms since epoch) no more than 30 s ahead of the server's clock.
+  (ms since epoch). A position more than 30 s ahead of the server's clock (see ``is_future``) is
+  dropped without closing, so a phone with a fast clock isn't disconnected in a loop.
 - ``{"type": "stop"}``: sharing turned off on this phone; the connection stays open.
 
 To the app:
@@ -80,7 +81,7 @@ def _number(data, name, low=-math.inf, high=math.inf, high_open=False):
     return float(value)
 
 
-def parse(text, now_ms) -> Message:
+def parse(text) -> Message:
     """Parse one text frame, raising BadMessage when it isn't valid."""
     if not isinstance(text, str):
         raise BadMessage
@@ -105,7 +106,7 @@ def parse(text, now_ms) -> Message:
             None if data["heading"] is None else _number(data, "heading", 0, 360, high_open=True)
         )
         at = data.get("at")
-        if type(at) is not int or at > now_ms + MAX_FUTURE_MS:
+        if type(at) is not int:
             raise BadMessage
         return PositionIn(
             lat=_number(data, "lat", -90, 90),
@@ -115,6 +116,11 @@ def parse(text, now_ms) -> Message:
             at=at,
         )
     raise BadMessage
+
+
+def is_future(message: PositionIn, now_ms) -> bool:
+    """The fix time is beyond the allowed clock skew; the consumer ignores such a position."""
+    return message.at > now_ms + MAX_FUTURE_MS
 
 
 def member(public_id, position, now_ms) -> dict:

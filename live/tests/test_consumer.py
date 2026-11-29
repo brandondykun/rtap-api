@@ -202,14 +202,17 @@ async def test_position_missing_field_4007(clock, mission, alice):
     assert await phone.closed() == (4007, "bad_message")
 
 
-async def test_future_at_rejected(clock, mission, alice, bob):
+async def test_future_at_rejected(clock, store, mission, alice, bob):
+    """A fix more than 30 s ahead (a fast phone clock) is dropped; the socket stays open."""
     watcher = await joined(mission, await token(bob))
     phone = await joined(mission, await token(alice))
+    await phone.send(fix(T + 30_001))
+    await phone.nothing()
+    await watcher.nothing()
+    assert store.snapshot(str(mission.id), T) == []
+    # A later valid position (30 s ahead is still allowed) goes through as usual.
     await phone.send(fix(T + 30_000))
     assert await watcher.receive() == shown(alice.public_id)
-    clock.advance(1000)
-    await phone.send(fix(clock.ms + 30_001))
-    assert await phone.closed() == (4007, "bad_message")
 
 
 async def test_session_group_close_message_closes(mission, alice):
