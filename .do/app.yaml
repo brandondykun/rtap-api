@@ -17,6 +17,8 @@ services:
     http_port: 8080
     instance_count: 1
     instance_size_slug: apps-s-1vcpu-0.5gb
+    routes:
+      - path: /
     health_check:
       http_path: /api/v1/health/
     envs:
@@ -82,7 +84,8 @@ services:
         type: SECRET
       - key: DEFAULT_FROM_EMAIL
         value: rtap <no-reply@example.com>
-      # CACHE_URL is unset: throttling uses the database cache table (createcachetable).
+      # CACHE_URL is unset on purpose: throttling uses the database cache table (createcachetable),
+      # which works across several web instances. Redis here is only for live locations.
       # Change this to a less obvious path (keep the trailing slash).
       - key: DJANGO_ADMIN_PATH
         value: admin/
