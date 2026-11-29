@@ -6,6 +6,7 @@ import pytest
 from django.test import override_settings
 
 from live.store import (
+    EXPIRE_MS,
     Gone,
     LiveStore,
     LiveUnavailable,
@@ -125,8 +126,8 @@ def test_release_last_phone_keeps_it_until_expiry(store):
     assert store.snapshot(M, now_ms=T + 1000) == [Shown("p1", a)]
     assert store.sweep(M, now_ms=T + 61_000) == []
     assert store.snapshot(M, now_ms=T + 61_000) == [Shown("p1", a)]
-    assert store.sweep(M, now_ms=T + 900_000) == [Gone("p1")]
-    assert store.snapshot(M, now_ms=T + 900_000) == []
+    assert store.sweep(M, now_ms=T + EXPIRE_MS) == [Gone("p1")]
+    assert store.snapshot(M, now_ms=T + EXPIRE_MS) == []
 
 
 def test_release_holder_without_fresh_other_keeps_holder(store):
@@ -192,13 +193,24 @@ def test_put_takes_over_from_silent_holder(store):
     assert store.sweep(M, now_ms=T + 60_000) == []
 
 
-def test_expired_after_15_minutes_is_gone_once(store):
+DAY_MS = 24 * 60 * 60 * 1000
+
+
+def test_a_silent_position_stays_shown_for_24_hours(store):
+    a = pos(T)
+    store.put(M, "p1", "A", a, now_ms=T)
+    assert store.sweep(M, now_ms=T + DAY_MS - 1) == []
+    assert store.snapshot(M, now_ms=T + DAY_MS - 1) == [Shown("p1", a)]
+    assert store.sweep(M, now_ms=T + DAY_MS) == [Gone("p1")]
+
+
+def test_expired_position_is_gone_once(store):
     store.put(M, "p1", "A", pos(T), now_ms=T)
-    assert store.sweep(M, now_ms=T + 899_999) == []
-    assert store.snapshot(M, now_ms=T + 899_999) != []
-    assert store.sweep(M, now_ms=T + 900_000) == [Gone("p1")]
-    assert store.sweep(M, now_ms=T + 900_001) == []
-    assert store.snapshot(M, now_ms=T + 900_001) == []
+    assert store.sweep(M, now_ms=T + EXPIRE_MS - 1) == []
+    assert store.snapshot(M, now_ms=T + EXPIRE_MS - 1) != []
+    assert store.sweep(M, now_ms=T + EXPIRE_MS) == [Gone("p1")]
+    assert store.sweep(M, now_ms=T + EXPIRE_MS + 1) == []
+    assert store.snapshot(M, now_ms=T + EXPIRE_MS + 1) == []
 
 
 def test_concurrent_sweeps_report_gone_once():
@@ -212,7 +224,7 @@ def test_concurrent_sweeps_report_gone_once():
     def sweep():
         store = LiveStore(fakeredis.FakeRedis(server=server, decode_responses=True))
         barrier.wait()
-        results.extend(store.sweep(M, now_ms=T + 900_000))
+        results.extend(store.sweep(M, now_ms=T + EXPIRE_MS))
 
     threads = [threading.Thread(target=sweep) for _ in range(4)]
     for thread in threads:
@@ -287,7 +299,7 @@ def test_clear_member(store):
     assert store.snapshot(M, now_ms=T + 2000) == [Shown("p2", c)]
     assert store.clear_member(M, "p1") is None
     assert store.clear_session("A", now_ms=T + 2000) == []
-    assert store.sweep(M, now_ms=T + 900_000) == [Gone("p2")]
+    assert store.sweep(M, now_ms=T + EXPIRE_MS) == [Gone("p2")]
 
 
 def test_clear_mission(store):
@@ -296,7 +308,7 @@ def test_clear_mission(store):
     store.put("other", "p1", "A", pos(T), now_ms=T)
     store.clear_mission(M)
     assert store.snapshot(M, now_ms=T) == []
-    assert store.sweep(M, now_ms=T + 900_000) == []
+    assert store.sweep(M, now_ms=T + EXPIRE_MS) == []
     assert store.clear_session("A", now_ms=T) == [("other", Gone("p1"))]
 
 
@@ -315,10 +327,10 @@ def test_non_update_writes_do_not_extend_retention(store, clock):
     store.put(M, "p1", "B", pos(T + 1000), now_ms=clock(T + 1000))
     store.put(M, "p1", "C", pos(T + 2000), now_ms=clock(T + 2000))
     assert store.stop(M, "p1", "C", now_ms=clock(T + 800_000)) is None
-    assert redis.pttl(_phone_key(M, "p1", "A")) == 100_000
-    assert redis.pttl(_phone_key(M, "p1", "B")) == 101_000
+    assert redis.pttl(_phone_key(M, "p1", "A")) == EXPIRE_MS - 800_000
+    assert redis.pttl(_phone_key(M, "p1", "B")) == EXPIRE_MS - 799_000
     # The hash holds no position; it outlives the newest phone by the 60 s grace only.
-    assert redis.pttl(_person_key(M, "p1")) == 101_000 + 60_000
+    assert redis.pttl(_person_key(M, "p1")) == EXPIRE_MS - 799_000 + 60_000
 
 
 def test_sweep_handover_does_not_extend_retention(store, clock):
@@ -327,12 +339,12 @@ def test_sweep_handover_does_not_extend_retention(store, clock):
     store.put(M, "p1", "A", pos(T), now_ms=clock(T))
     store.put(M, "p1", "B", b, now_ms=clock(T + 30_000))
     assert store.sweep(M, now_ms=clock(T + 60_000)) == [Shown("p1", b)]
-    assert redis.pttl(_phone_key(M, "p1", "A")) == 840_000
-    assert redis.pttl(_phone_key(M, "p1", "B")) == 870_000
-    assert redis.pttl(_person_key(M, "p1")) == 870_000 + 60_000
+    assert redis.pttl(_phone_key(M, "p1", "A")) == EXPIRE_MS - 60_000
+    assert redis.pttl(_phone_key(M, "p1", "B")) == EXPIRE_MS - 30_000
+    assert redis.pttl(_person_key(M, "p1")) == EXPIRE_MS - 30_000 + 60_000
 
 
-def test_older_phone_gone_from_redis_after_900s_while_other_updates(store, clock):
+def test_older_phone_gone_from_redis_at_expiry_while_other_updates(store, clock):
     redis = store.client
 
     def stored_values():
@@ -345,12 +357,12 @@ def test_older_phone_gone_from_redis_after_900s_while_other_updates(store, clock
         return values
 
     store.put(M, "p1", "A", pos(T, lat=11.11), now_ms=clock(T))
-    for ms in range(T + 1000, T + 900_000, 100_000):
+    for ms in range(T + 1000, T + EXPIRE_MS, EXPIRE_MS // 9):
         store.put(M, "p1", "B", pos(ms), now_ms=clock(ms))
     assert any("11.11" in value for value in stored_values())
-    clock(T + 900_001)  # A's 15 minutes are up; nothing has written since B's last update
+    clock(T + EXPIRE_MS + 1)  # A's time is up; nothing has written since B's last update
     assert not any("11.11" in value for value in stored_values())
-    store.put(M, "p1", "B", pos(T + 901_000), now_ms=clock(T + 901_000))
+    store.put(M, "p1", "B", pos(T + EXPIRE_MS + 1000), now_ms=clock(T + EXPIRE_MS + 1000))
     assert not any("11.11" in value for value in stored_values())
 
 
@@ -358,11 +370,11 @@ def test_expired_holder_without_fresh_other_is_gone(store):
     a = pos(T)
     store.put(M, "p1", "A", a, now_ms=T)
     store.put(M, "p1", "B", pos(T + 30_000), now_ms=T + 30_000)
-    # No sweep runs until A expires; B, updated 870 s ago, is stored but not fresh.
-    assert store.snapshot(M, now_ms=T + 899_999) == [Shown("p1", a)]
-    assert store.snapshot(M, now_ms=T + 900_000) == []
-    assert store.sweep(M, now_ms=T + 900_000) == [Gone("p1")]
-    assert store.sweep(M, now_ms=T + 900_001) == []
+    # No sweep runs until A expires; B, updated 30 s after A, is stored but not fresh.
+    assert store.snapshot(M, now_ms=T + EXPIRE_MS - 1) == [Shown("p1", a)]
+    assert store.snapshot(M, now_ms=T + EXPIRE_MS) == []
+    assert store.sweep(M, now_ms=T + EXPIRE_MS) == [Gone("p1")]
+    assert store.sweep(M, now_ms=T + EXPIRE_MS + 1) == []
 
 
 def test_snapshot_matches_sweep_for_silent_holder(store):
@@ -376,9 +388,9 @@ def test_snapshot_matches_sweep_for_silent_holder(store):
 
 def test_phone_returning_after_expiry_is_stored(store):
     store.put(M, "p1", "A", pos(T), now_ms=T)
-    later = pos(T + 900_000)
-    assert store.put(M, "p1", "A", later, now_ms=T + 900_000) == Shown("p1", later)
-    assert store.snapshot(M, now_ms=T + 900_000) == [Shown("p1", later)]
+    later = pos(T + EXPIRE_MS)
+    assert store.put(M, "p1", "A", later, now_ms=T + EXPIRE_MS) == Shown("p1", later)
+    assert store.snapshot(M, now_ms=T + EXPIRE_MS) == [Shown("p1", later)]
 
 
 @override_settings(REDIS_URL="redis://localhost:6379/0")

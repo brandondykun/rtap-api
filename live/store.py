@@ -3,7 +3,7 @@
 Keys:
 
 - ``live:{mission}:pos:{public_id}:{session}``: one phone's last position (JSON). Only that phone's
-  own update writes it, with a TTL running out 15 minutes after its ``received_ms``, so no write by
+  own update writes it, with a TTL running out 24 hours after its ``received_ms``, so no write by
   another phone keeps it alive.
 - ``live:{mission}:person:{public_id}``: a hash with a ``phone:{session}`` field per phone, the
   ``holder`` field naming the phone teammates see, and a ``rev`` counter bumped by every change. It
@@ -19,7 +19,7 @@ caller whose transaction made a change reports it. (A Lua script would do the sa
 can't run Lua without the lupa package.)
 
 Expiry and silence are decided from each position's ``received_ms`` against the caller's
-``now_ms``. A position past its 15 minutes counts as gone even if Redis hasn't dropped it yet.
+``now_ms``. A position past its 24 hours counts as gone even if Redis hasn't dropped it yet.
 """
 
 import json
@@ -29,7 +29,7 @@ from functools import cache
 import redis
 from django.conf import settings
 
-EXPIRE_MS = 900_000
+EXPIRE_MS = 24 * 60 * 60 * 1000  # a silent position stays shown, dimmed, for 24 hours
 SILENT_MS = 60_000
 MIN_INTERVAL_MS = 1000
 GRACE_MS = 60_000

@@ -21,7 +21,7 @@ The app's messages and the close codes are in ``live.protocol``. A connection go
      (app backgrounded or closed, signal lost, ping timeout), and server closes that don't end
      access (``bad_message``, ``internal_error``). A second phone updated within 60 s takes the
      marker at once; otherwise the position stays, so teammates see it go silent after 60 s and
-     ``gone`` once it expires after 15 minutes (reported by the sweep).
+     ``gone`` once it expires after 24 hours (reported by the sweep).
    - Nothing to clear: closes before the phone authenticated (``live_unavailable``,
      ``auth_timeout``, an auth refusal).
 

@@ -392,8 +392,8 @@ async def test_disconnect_of_last_phone_keeps_position_until_expiry(
     clock.advance(61_000)
     await watcher.nothing()
     assert store.snapshot(str(mission.id), clock.ms)[0].public_id == alice.public_id
-    # ... until its 15 minutes run out.
-    clock.advance(900_000 - 61_000)
+    # ... until its 24 hours run out.
+    clock.advance(store_module.EXPIRE_MS - 61_000)
     assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
     await watcher.nothing()
 
