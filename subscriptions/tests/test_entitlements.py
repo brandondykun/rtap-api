@@ -95,7 +95,12 @@ def test_a_never_started_mission_takes_no_member_edits(owner):
 def test_an_idle_mission_stopped_when_it_went_idle(owner):
     mission = make_mission(owner)
     went_quiet = timezone.now() - timedelta(hours=30)
-    _stop(mission, started_at=went_quiet - timedelta(hours=1), last_activity_at=went_quiet)
+    _stop(
+        mission,
+        started_at=went_quiet - timedelta(hours=1),
+        last_activity_at=went_quiet,
+        runs_until=went_quiet + timedelta(hours=24),
+    )
     assert entitlements.run_stopped_at(mission) == went_quiet + timedelta(hours=24)
 
 
@@ -104,6 +109,7 @@ def test_a_lapsed_mission_stopped_when_the_hosts_cover_ended(free):
     mission = make_mission(free)
     subscription.expires_at = timezone.now() - timedelta(minutes=1)
     subscription.save()
+    mission.refresh_from_db()  # the save brought its runs_until forward
     assert entitlements.sharing_state(mission) == entitlements.LAPSED
     assert entitlements.run_stopped_at(mission) == subscription.expires_at
 

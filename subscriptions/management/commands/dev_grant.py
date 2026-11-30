@@ -14,6 +14,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from accounts.models import User
+from missions.sharing import host_cover_changed
 from subscriptions.models import Subscription
 from subscriptions.views import active_dev_grants
 
@@ -40,6 +41,7 @@ class Command(BaseCommand):
         running = active_dev_grants(user, now)
         if off:
             count = running.update(expires_at=now)
+            host_cover_changed(user.pk)
             self.stdout.write(f"Ended {count} dev subscription(s) for {user.email}.")
             return
         if plan is None:

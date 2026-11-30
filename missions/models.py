@@ -30,11 +30,13 @@ class Mission(models.Model):
     members_can_invite = models.BooleanField(default=False)
     join_code = models.CharField(max_length=32, unique=True, default=new_join_code)
     deleted_at = models.DateTimeField(null=True, blank=True)
-    # Sharing (missions.sharing): when the host last started and ended it, and its last upload
-    # or live connection since. Whether it is running is worked out when read
-    # (subscriptions.entitlements.sharing_state). Server-only (not synced).
+    # Sharing (missions.sharing): when the host last started and ended it, and when the run stops
+    # on its own (`runs_until`: idle, or the host's cover ending). Synced, so phones tell whether
+    # it runs without asking (subscriptions.entitlements.sharing_state reads the same fields).
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
+    runs_until = models.DateTimeField(null=True, blank=True)
+    # Its last upload or live connection, written at most hourly (server-only).
     last_activity_at = models.DateTimeField(null=True, blank=True)
     created_by = models.CharField(max_length=9)
     created_at = models.BigIntegerField()

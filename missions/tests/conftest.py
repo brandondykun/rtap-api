@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.sessions import start_session
 from missions.models import Mission, MissionMember
+from subscriptions import entitlements
 from subscriptions.tests.helpers import subscribe
 
 PASSWORD = "correct horse 42"
@@ -48,6 +49,9 @@ def make_mission(owner, *, members=(), name="Op", started=True):
         started_at=at,
         last_activity_at=at,
     )
+    if started:
+        mission.runs_until = entitlements.compute_runs_until(mission, at)
+        mission.save(update_fields=["runs_until"])
     MissionMember.objects.create(mission=mission, user=owner)
     for member in members:
         MissionMember.objects.create(mission=mission, user=member)

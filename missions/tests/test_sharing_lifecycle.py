@@ -59,11 +59,13 @@ def _give_pass(user, plan="squad"):
 
 
 def _age(mission, **delta):
-    """Move the mission's last activity back by `delta`."""
+    """Move the mission's last activity back by `delta` (and when it runs until with it)."""
     Mission.objects.filter(pk=mission.pk).update(
         last_activity_at=timezone.now() - timedelta(**delta)
     )
     mission.refresh_from_db()
+    mission.runs_until = entitlements.compute_runs_until(mission)
+    mission.save(update_fields=["runs_until"])
 
 
 def test_new_mission_is_not_started(host):
@@ -80,7 +82,10 @@ def test_owner_starts_a_mission(host):
     assert body["running"] is True
     assert body["players"] == 3
     assert body["seats"] == 9
-    assert body["idle_ends_at"] is not None
+    assert body["runs_until"] is not None
+    mission.refresh_from_db()
+    # Squad for a year (make_user): it runs until it goes idle, 24 hours on.
+    assert mission.runs_until == mission.last_activity_at + timedelta(hours=24)
     assert body["op_pass_expires_at"] is None
 
 
@@ -195,6 +200,7 @@ def test_a_spent_pass_stops_the_mission_and_another_pass_restarts_it(free_host):
     Subscription.objects.filter(pk=op_pass.pk).update(
         expires_at=timezone.now() - timedelta(minutes=1)
     )
+    sharing.host_cover_changed(free_host.pk)
     mission.refresh_from_db()
     assert entitlements.sharing_state(mission) == entitlements.LAPSED
     response = _start(free_host, mission)
@@ -261,10 +267,10 @@ def test_activity_keeps_a_running_mission_going(host):
     assert timezone.now() - mission.last_activity_at < timedelta(seconds=5)
 
 
-def test_activity_is_written_at_most_once_a_minute(host):
+def test_activity_is_written_at_most_once_an_hour(host):
     mission = make_mission(host, started=False)
     _start(host, mission)
-    _age(mission, seconds=30)
+    _age(mission, minutes=50)
     before = mission.last_activity_at
     sharing.note_activity([mission.pk])
     mission.refresh_from_db()
@@ -313,15 +319,13 @@ def test_end_idle_missions_records_when_they_went_idle(host):
     idle, running = make_mission(host, started=False), make_mission(host, started=False)
     _start(host, idle)
     _age(idle, hours=30)
-    Mission.objects.filter(pk=running.pk).update(
-        started_at=timezone.now(), last_activity_at=timezone.now()
-    )
+    _start(host, running)
     out = StringIO()
     call_command("end_idle_missions", stdout=out)
     assert "Ended 1 idle missions." in out.getvalue()
     idle.refresh_from_db()
     running.refresh_from_db()
-    assert idle.ended_at == idle.last_activity_at + timedelta(hours=24)
+    assert idle.ended_at == idle.runs_until == idle.last_activity_at + timedelta(hours=24)
     assert running.ended_at is None
 
 
@@ -398,3 +402,69 @@ def test_reset_dev_data_removes_placeholders(host, settings):
     call_command("reset_dev_data", yes=True, stdout=StringIO())
     assert not User.objects.filter(email__endswith=f"@{PLACEHOLDER_DOMAIN}").exists()
     assert User.objects.filter(pk=host.pk).exists()
+
+
+# When it runs until: synced, so members' phones know without asking
+
+
+def test_activity_moves_runs_until_on(host):
+    mission = make_mission(host, started=False)
+    _start(host, mission)
+    _age(mission, hours=5)
+    before = mission.runs_until
+    sharing.note_activity([mission.pk])
+    mission.refresh_from_db()
+    assert mission.runs_until > before + timedelta(hours=4)
+
+
+def test_runs_until_is_capped_by_the_hosts_subscription(free_host):
+    subscription = subscribe(free_host, minutes=60)
+    mission = make_mission(free_host, started=False)
+    _start(free_host, mission)
+    mission.refresh_from_db()
+    assert mission.runs_until == subscription.expires_at
+
+
+def test_ending_the_subscription_brings_runs_until_forward_and_a_new_one_restarts_it(free_host):
+    subscription = subscribe(free_host)
+    mission = make_mission(free_host, started=False)
+    _start(free_host, mission)
+    subscription.expires_at = timezone.now() - timedelta(seconds=1)
+    subscription.save()
+    mission.refresh_from_db()
+    assert mission.runs_until <= timezone.now()
+    assert entitlements.sharing_state(mission) == entitlements.LAPSED
+
+    subscribe(free_host)
+    mission.refresh_from_db()
+    assert entitlements.sharing_state(mission) == entitlements.RUNNING
+
+
+def test_a_lifetime_grant_runs_until_idle(free_host):
+    Subscription.objects.create(user=free_host, starts_at=timezone.now(), expires_at=None)
+    mission = make_mission(free_host, started=False)
+    _start(free_host, mission)
+    mission.refresh_from_db()
+    assert mission.runs_until == mission.last_activity_at + timedelta(hours=24)
+
+
+def test_an_op_pass_caps_runs_until_at_its_end(free_host):
+    SiteSettings(idle_end_hours=100).save()  # longer than the pass, so the pass's end comes first
+    _give_pass(free_host)
+    mission = make_mission(free_host, started=False)
+    _start(free_host, mission)
+    mission.refresh_from_db()
+    assert mission.runs_until == mission.op_passes.get().expires_at
+
+
+@grants_on
+def test_turning_the_test_subscription_off_stops_running_missions(host):
+    # A bulk end (no signals): the views bring runs_until forward themselves.
+    client = client_for(host)
+    client.post("/api/v1/subscriptions/test/", {"plan": "squad"}, format="json")
+    Subscription.objects.filter(user=host, source=Subscription.Source.ADMIN).delete()
+    mission = make_mission(host, started=False)
+    _start(host, mission)
+    assert client.delete("/api/v1/subscriptions/test/").status_code == 204
+    mission.refresh_from_db()
+    assert entitlements.sharing_state(mission) == entitlements.LAPSED

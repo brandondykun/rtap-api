@@ -137,35 +137,59 @@ def mission_seats(mission: Mission, at: datetime | None = None) -> int | None:
     return max(seats, default=None)
 
 
+def cover_end(mission: Mission, at: datetime | None = None) -> datetime | None:
+    """When the host's cover for this mission (their subscription, or the Op Pass bound to it)
+    ends, as it stands at `at`: None when it never does (a lifetime grant). When nothing covers it
+    at `at`, when the last cover ended (`at` itself if it never had one)."""
+    at = at or timezone.now()
+    ends = []
+    if mission.owner_id is not None:
+        subscription = active_subscription(mission.owner, at=at)
+        if subscription is not None:
+            if subscription.expires_at is None:
+                return None
+            ends.append(subscription.expires_at)
+    op_pass = covering_pass(mission, at)
+    if op_pass is not None:
+        ends.append(op_pass.expires_at)
+    return max(ends, default=None) or _last_cover_end(mission, at)
+
+
+def _last_cover_end(mission: Mission, at: datetime) -> datetime:
+    """When the host's cover for this mission last ran out before `at`; `at` if it never had one."""
+    ends = list(mission.op_passes.filter(expires_at__lte=at).values_list("expires_at", flat=True))
+    if mission.owner_id is not None:
+        ends += Subscription.objects.filter(
+            user_id=mission.owner_id, kind=Subscription.Kind.SUBSCRIPTION, expires_at__lte=at
+        ).values_list("expires_at", flat=True)
+    return max(ends, default=at)
+
+
+def compute_runs_until(mission: Mission, at: datetime | None = None) -> datetime | None:
+    """When a started mission stops on its own: the earlier of going idle (its last activity plus
+    `idle_end_hours`) and the end of its host's cover. None for a mission never started."""
+    if mission.started_at is None or mission.last_activity_at is None:
+        return None
+    idle_end = mission.last_activity_at + idle_after()
+    cover = cover_end(mission, at)
+    return idle_end if cover is None else min(idle_end, cover)
+
+
 def sharing_state(mission: Mission, at: datetime | None = None) -> str:
-    """Whether the mission is running, or why not."""
+    """Whether the mission is running, or why not. Running means started, not ended, and before
+    `runs_until`: the same synced fields the phones read, so they and the server always agree."""
     at = at or timezone.now()
     if mission.started_at is None:
         return NOT_STARTED
     if mission.ended_at is not None:
         return ENDED
-    if mission.last_activity_at is None or mission.last_activity_at <= at - idle_after():
-        return IDLE
-    if mission_seats(mission, at) is None:
-        return LAPSED
+    if mission.runs_until is None or at >= mission.runs_until:
+        return IDLE if mission_seats(mission, at) is not None else LAPSED
     return RUNNING
 
 
 def is_running(mission: Mission, at: datetime | None = None) -> bool:
     return sharing_state(mission, at) == RUNNING
-
-
-def _covered_until(mission: Mission, at: datetime) -> datetime | None:
-    """When the host's cover for this mission last ran out before `at`."""
-    ends = []
-    if mission.owner_id is not None:
-        ends += Subscription.objects.filter(
-            user_id=mission.owner_id,
-            kind=Subscription.Kind.SUBSCRIPTION,
-            expires_at__lte=at,
-        ).values_list("expires_at", flat=True)
-    ends += mission.op_passes.filter(expires_at__lte=at).values_list("expires_at", flat=True)
-    return max(ends, default=None)
 
 
 def run_stopped_at(mission: Mission, at: datetime | None = None) -> datetime | None:
@@ -174,8 +198,6 @@ def run_stopped_at(mission: Mission, at: datetime | None = None) -> datetime | N
     state = sharing_state(mission, at)
     if state == ENDED:
         return mission.ended_at
-    if state == IDLE and mission.last_activity_at is not None:
-        return mission.last_activity_at + idle_after()
-    if state == LAPSED:
-        return _covered_until(mission, at)
+    if state in (IDLE, LAPSED):
+        return mission.runs_until
     return None

@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
+from missions.sharing import host_cover_changed
 
 from .models import Subscription
 from .serializers import OpPassSerializer, SubscriptionSerializer
@@ -120,6 +121,7 @@ class TestSubscriptionView(DevOnlyView):
     def delete(self, request):
         now = timezone.now()
         active_dev_grants(request.user, now).update(expires_at=now)
+        host_cover_changed(request.user.pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

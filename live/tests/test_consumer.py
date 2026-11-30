@@ -15,6 +15,7 @@ from live import access, consumers
 from live import store as store_module
 from live.store import Position
 from missions.models import MissionMember
+from missions.sharing import host_cover_changed
 from missions.tests.conftest import make_mission, make_user
 from subscriptions.models import Subscription
 
@@ -515,11 +516,14 @@ async def drop_member(mission, user):
 
 
 async def end_subscription(user):
-    await database_sync_to_async(
-        lambda: Subscription.objects.filter(user=user).update(
+    def end():
+        Subscription.objects.filter(user=user).update(
             expires_at=timezone.now() - timedelta(seconds=1)
         )
-    )()
+        # A bulk update sends no signals: the host's missions stop as the admin's End now does.
+        host_cover_changed(user.pk)
+
+    await database_sync_to_async(end)()
 
 
 async def test_recheck_refusal_racing_a_position_leaves_nothing(

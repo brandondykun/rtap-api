@@ -13,6 +13,7 @@ from unfold.widgets import UnfoldAdminSelectWidget
 
 from accounts.admin import YesNoFilter
 from core.admin import BaseAdmin
+from missions.sharing import host_cover_changed
 
 from .models import Subscription
 
@@ -112,7 +113,11 @@ class SubscriptionAdmin(BaseAdmin):
         ended = queryset.filter(kind=Subscription.Kind.SUBSCRIPTION, starts_at__lte=now).filter(
             Q(expires_at__isnull=True) | Q(expires_at__gt=now)
         )
+        hosts = set(ended.values_list("user_id", flat=True))
         count = ended.update(expires_at=now)
+        # A bulk update sends no signals: their running missions' end time follows here.
+        for host_id in hosts:
+            host_cover_changed(host_id)
         self.message_user(request, f"Ended {count} subscription(s).", messages.SUCCESS)
 
     @display(description="User", ordering="user__email")
