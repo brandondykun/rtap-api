@@ -11,7 +11,7 @@ from core.schema import error_responses
 from core.site_settings import get_site_settings
 from missions.serializers import SyncTokenSerializer
 from missions.upload_serializers import field_limits
-from subscriptions.access import require_subscription
+from subscriptions.entitlements import sync_pass_until
 
 
 class SyncTokenView(APIView):
@@ -31,10 +31,10 @@ class SyncTokenView(APIView):
         ),
     )
     def post(self, request):
-        subscription = require_subscription(request.user)
+        until = sync_pass_until(request.user)
         if not settings.POWERSYNC_URL:
             raise ApiError("sync_unavailable", "Sync isn't available on this server.", 503)
-        token, expires_at = encode_sync(request.user, subscription.expires_at)
+        token, expires_at = encode_sync(request.user, until)
         site = get_site_settings()
         body = {
             "token": token,

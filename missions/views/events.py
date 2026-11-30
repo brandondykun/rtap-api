@@ -9,7 +9,7 @@ from core.schema import error_responses
 from missions.access import visible_mission_or_404
 from missions.models import MissionEvent
 from missions.serializers import EventFilterSerializer, EventSerializer
-from subscriptions.access import history_cutoff
+from subscriptions.entitlements import events_cutoff
 
 
 class EventPagination(CursorPagination):
@@ -38,7 +38,7 @@ class MissionEventsView(ListAPIView):
         filters.is_valid(raise_exception=True)
         params = filters.validated_data
         events = MissionEvent.objects.filter(mission=mission)
-        cutoff = history_cutoff(self.request.user)
+        cutoff = events_cutoff(self.request.user, mission)
         if cutoff is not None:
             events = events.filter(received_at__lt=cutoff)
         if "after_id" in params:

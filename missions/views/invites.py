@@ -10,12 +10,10 @@ from accounts.views.auth import ThrottledView
 from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
-from core.site_settings import get_site_settings
 from missions import events
 from missions.access import (
     can_invite,
     is_owner,
-    seats_used,
     visible_mission_or_404,
 )
 from missions.access import (
@@ -30,6 +28,7 @@ from missions.serializers import (
     InviteSerializer,
     ReceivedInviteSerializer,
 )
+from subscriptions.entitlements import require_free_seat
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
 
@@ -136,8 +135,7 @@ class MissionInvitesView(ThrottledView):
                 raise ApiError("already_member", "That user is already a member.", 400)
             if mission.invites.filter(invited_user=invitee).exists():
                 raise ApiError("already_invited", "That user already has an invite.", 400)
-            if seats_used(mission) >= get_site_settings().max_mission_seats:
-                raise ApiError("mission_full", "This mission has no free seats.", 400)
+            require_free_seat(mission)
             created = MissionInvite.objects.create(
                 mission=mission, invited_user=invitee, invited_by=request.user
             )

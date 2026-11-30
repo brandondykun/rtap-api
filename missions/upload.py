@@ -17,7 +17,7 @@ from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
-from subscriptions.access import active_subscription
+from subscriptions.entitlements import edit_counts
 
 from . import deleted_rows, events
 from .access import is_owner
@@ -96,10 +96,8 @@ class Context:
 def set_aside_if_lapsed(ctx: Context, index: int, mission: Mission, at_ms: int) -> bool:
     """Set aside an edit to a mission the user doesn't own when they had no active subscription
     at the edit's time (`at_ms`, client milliseconds). True when it was set aside."""
-    if is_owner(ctx.user, mission):
-        return False
     at = datetime.fromtimestamp(at_ms / 1000, tz=UTC)
-    if active_subscription(ctx.user, at=at) is not None:
+    if edit_counts(ctx.user, mission, at, owner=is_owner(ctx.user, mission)):
         return False
     ctx.set_aside_operation(index, EDITED_WHILE_LAPSED, mission.pk)
     return True

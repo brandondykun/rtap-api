@@ -9,12 +9,10 @@ from accounts.views.auth import ThrottledView
 from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
-from core.site_settings import get_site_settings
 from missions import events
 from missions.access import (
     can_invite,
     lock_live_mission_or_404,
-    seats_used,
     visible_mission_or_404,
 )
 from missions.membership import join_mission
@@ -26,6 +24,7 @@ from missions.serializers import (
     JoinRequestSerializer,
     MissionJoinRequestSerializer,
 )
+from subscriptions.entitlements import require_free_seat
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
 PENDING = MissionJoinRequest.State.PENDING
@@ -135,8 +134,7 @@ class MyJoinRequestsView(ThrottledView):
             existing = mission.join_requests.filter(user=request.user).first()
             if existing is not None and existing.state == PENDING:
                 raise ApiError("already_requested", "You already asked to join.", 400)
-            if seats_used(mission) >= get_site_settings().max_mission_seats:
-                raise ApiError("mission_full", "This mission has no free seats.", 400)
+            require_free_seat(mission)
             if existing is None:
                 join_request = MissionJoinRequest.objects.create(mission=mission, user=request.user)
             else:

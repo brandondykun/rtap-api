@@ -12,7 +12,7 @@ from accounts.tokens import decode
 from core.exceptions import ApiError
 from missions.access import active_membership
 from missions.models import Mission
-from subscriptions.access import active_subscription
+from subscriptions.entitlements import can_share_live
 
 from .protocol import NOT_A_MEMBER, SESSION_REVOKED, SUBSCRIPTION_REQUIRED, TOKEN_INVALID
 
@@ -68,6 +68,6 @@ def _may_share(user, mission_id) -> Refused | None:
         mission = None
     if mission is None or active_membership(user, mission) is None:
         return Refused(NOT_A_MEMBER)
-    if active_subscription(user) is None:
+    if not can_share_live(user, mission).allowed:
         return Refused(SUBSCRIPTION_REQUIRED)
     return None

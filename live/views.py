@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from core.exceptions import ApiError
 from core.schema import error_responses
 from missions.access import visible_mission_or_404
-from subscriptions.access import require_subscription
+from subscriptions.entitlements import can_share_live
 
 from . import hooks, protocol
 from .serializers import PositionSerializer
@@ -53,7 +53,7 @@ class PositionView(APIView):
     def post(self, request, mission_id):
         _require_enabled()
         mission = visible_mission_or_404(request.user, mission_id)
-        require_subscription(request.user)
+        can_share_live(request.user, mission).raise_if_refused()
         data = request.data if isinstance(request.data, dict) else {}
         try:
             message = protocol.parse(json.dumps({**data, "type": "position"}))
