@@ -17,7 +17,12 @@ from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
-from subscriptions.entitlements import edit_counts
+from subscriptions.entitlements import (
+    NO_ENTITLEMENT,
+    SHARE_NEEDS_ENTITLEMENT,
+    can_share_new_mission,
+    edit_counts,
+)
 
 from . import deleted_rows, events
 from .access import is_owner
@@ -294,6 +299,10 @@ class MissionHandler(TableHandler):
             if deleted_rows.find(id) is not None:
                 ctx.set_aside_operation(index, ROW_DELETED, id)
                 return
+            # Only someone who can start a mission may put one on the server: refused, the app
+            # keeps it on the phone (restored from its originals) with the reason.
+            if not can_share_new_mission(ctx.user):
+                raise _refuse(NO_ENTITLEMENT, index, SHARE_NEEDS_ENTITLEMENT)
             mission = Mission(
                 id=id,
                 owner=ctx.user,

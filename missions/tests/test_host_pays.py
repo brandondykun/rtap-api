@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from core.models import SiteSettings
 from missions.models import MapItem, Mission, MissionInvite, MissionMember, SetAsideOperation
+from subscriptions.models import Subscription
 
 from .conftest import client_for, make_mission, make_user, upload
 from .test_upload_map_data import item_data, overlay_data
@@ -44,17 +45,55 @@ def _ran_and_ended():
     return now, owner, member, mission
 
 
-def test_a_free_user_can_upload_a_new_mission():
-    user = make_user("a@x.com", subscribed=False)
+def _new_mission_op():
     now = int(time.time() * 1000)
-    operation = {
+    return {
         "op": "PUT",
         "type": "missions",
         "id": str(uuid.uuid4()),
         "data": {"name": "Op", "created_at": now, "updated_at": now},
     }
-    assert upload(client_for(user), [operation]).status_code == 200
+
+
+def test_a_free_user_cannot_put_a_new_mission_on_the_server():
+    """Sharing needs something to start with; the app checks first, the server enforces it."""
+    user = make_user("a@x.com", subscribed=False)
+    response = upload(client_for(user), [_new_mission_op()])
+    assert response.status_code == 422
+    assert response.json()["code"] == "no_entitlement"
+    assert response.json()["data"] == {"index": 0}
+    assert not Mission.objects.filter(owner=user).exists()
+
+
+def test_an_unused_op_pass_lets_a_free_user_share_a_new_mission():
+    user = make_user("a@x.com", subscribed=False)
+    Subscription.objects.create(
+        user=user, plan="squad", kind=Subscription.Kind.OP_PASS, starts_at=timezone.now()
+    )
+    assert upload(client_for(user), [_new_mission_op()]).status_code == 200
     assert Mission.objects.filter(owner=user).exists()
+
+
+def test_a_subscriber_shares_a_new_mission():
+    user = make_user("a@x.com")
+    assert upload(client_for(user), [_new_mission_op()]).status_code == 200
+    assert Mission.objects.filter(owner=user).exists()
+
+
+def test_a_lapsed_host_still_edits_their_existing_mission():
+    """Only a new server mission needs the entitlement: the host's own edits always count."""
+    owner = make_user("o@x.com", subscribed=False)
+    mission = make_mission(owner, started=False)
+    now = int(time.time() * 1000)
+    op = {
+        "op": "PUT",
+        "type": "missions",
+        "id": str(mission.pk),
+        "data": {"name": "Renamed", "created_at": now, "updated_at": now},
+    }
+    assert upload(client_for(owner), [op]).status_code == 200
+    mission.refresh_from_db()
+    assert mission.name == "Renamed"
 
 
 def test_a_free_member_edits_a_running_mission():
