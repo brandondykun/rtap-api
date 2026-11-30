@@ -22,12 +22,16 @@ LINKED_ROW_DELETED = "linked_row_deleted"  # a link's item or overlay is gone
 EDITED_WHILE_LAPSED = "edited_while_lapsed"
 # A member's edit to a mission that wasn't running, made outside its latest run.
 MISSION_NOT_RUNNING = "mission_not_running"
+# A mission (or its rows) the server doesn't have, from someone with nothing to start it with:
+# no subscription and no unused Op Pass. The phone keeps it, on the phone only.
+NO_ENTITLEMENT = "no_entitlement"
 SET_ASIDE_REASONS = (
     ROW_DELETED,
     MISSION_DELETED,
     LINKED_ROW_DELETED,
     EDITED_WHILE_LAPSED,
     MISSION_NOT_RUNNING,
+    NO_ENTITLEMENT,
 )
 BIGINT_MAX = 2**63 - 1
 INT_MIN, INT_MAX = -(2**31), 2**31 - 1

@@ -17,12 +17,7 @@ from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
-from subscriptions.entitlements import (
-    NO_ENTITLEMENT,
-    SHARE_NEEDS_ENTITLEMENT,
-    can_share_new_mission,
-    edit_counts,
-)
+from subscriptions.entitlements import can_share_new_mission, edit_counts
 
 from . import deleted_rows, events
 from .access import is_owner
@@ -44,6 +39,7 @@ from .upload_serializers import (
     LINKED_ROW_DELETED,
     MISSION_DELETED,
     MISSION_NOT_RUNNING,
+    NO_ENTITLEMENT,
     ROW_DELETED,
     MapItemDataSerializer,
     MapItemOverlayDataSerializer,
@@ -109,6 +105,17 @@ def set_aside_if_not_running(ctx: Context, index: int, mission: Mission, at_ms: 
     if edit_counts(mission, at, owner=is_owner(ctx.user, mission)):
         return False
     ctx.set_aside_operation(index, MISSION_NOT_RUNNING, mission.pk)
+    return True
+
+
+def set_aside_if_cannot_share(ctx: Context, index: int, mission_id) -> bool:
+    """Set aside an operation on a mission the server has never had (not here, never deleted)
+    when the user has nothing to start one with (no subscription, no unused Op Pass): sharing a
+    mission is paid, so a free account can't put one on the server. The app checks first and
+    keeps the mission on the phone; returns whether it was set aside."""
+    if deleted_rows.find(mission_id) is not None or can_share_new_mission(ctx.user):
+        return False
+    ctx.set_aside_operation(index, NO_ENTITLEMENT, mission_id)
     return True
 
 
@@ -299,10 +306,8 @@ class MissionHandler(TableHandler):
             if deleted_rows.find(id) is not None:
                 ctx.set_aside_operation(index, ROW_DELETED, id)
                 return
-            # Only someone who can start a mission may put one on the server: refused, the app
-            # keeps it on the phone (restored from its originals) with the reason.
-            if not can_share_new_mission(ctx.user):
-                raise _refuse(NO_ENTITLEMENT, index, SHARE_NEEDS_ENTITLEMENT)
+            if set_aside_if_cannot_share(ctx, index, id):
+                return
             mission = Mission(
                 id=id,
                 owner=ctx.user,
@@ -332,7 +337,8 @@ class MissionHandler(TableHandler):
         mission = lock_mission(id)
         if mission is None:
             validated(index, MissionDataSerializer, data, partial=True)
-            ctx.set_aside_operation(index, ROW_DELETED, id)
+            if not set_aside_if_cannot_share(ctx, index, id):
+                ctx.set_aside_operation(index, ROW_DELETED, id)
             return
         refuse_if_departing(ctx, index, mission)
         if is_owner_of_deleted(ctx.user, mission):
@@ -466,6 +472,8 @@ class ChildHandler(TableHandler):
         gone = deleted_rows.find(id)
         if gone is not None:
             ctx.set_aside_operation(index, ROW_DELETED, gone.mission_id)
+            return
+        if mission is None and set_aside_if_cannot_share(ctx, index, values["mission_id"]):
             return
         if mission is None or mission.deleted_at is not None:
             ctx.set_aside_operation(index, MISSION_DELETED, values["mission_id"])

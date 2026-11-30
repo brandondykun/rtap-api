@@ -122,13 +122,6 @@ def unused_passes(user):
     )
 
 
-NO_ENTITLEMENT = "no_entitlement"
-SHARE_NEEDS_ENTITLEMENT = (
-    "Sharing a mission needs a subscription or an Op Pass."
-    " It stays on your phone until you have one."
-)
-
-
 def can_share_new_mission(user, at: datetime | None = None) -> bool:
     """Whether the user may put a new mission on the server (share it, ready to start): they hold
     something to start it with, an active subscription or an unused Op Pass. The app checks the

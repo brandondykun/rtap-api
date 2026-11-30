@@ -3,6 +3,7 @@
 import time
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
@@ -58,11 +59,22 @@ def _new_mission_op():
 def test_a_free_user_cannot_put_a_new_mission_on_the_server():
     """Sharing needs something to start with; the app checks first, the server enforces it."""
     user = make_user("a@x.com", subscribed=False)
-    response = upload(client_for(user), [_new_mission_op()])
-    assert response.status_code == 422
-    assert response.json()["code"] == "no_entitlement"
-    assert response.json()["data"] == {"index": 0}
+    mission_op = _new_mission_op()
+    item = {
+        "op": "PUT",
+        "type": "map_items",
+        "id": str(uuid.uuid4()),
+        "data": item_data(SimpleNamespace(id=mission_op["id"]), mission_op["data"]["created_at"]),
+    }
+    rename = {"op": "PATCH", "type": "missions", "id": mission_op["id"], "data": {"name": "B"}}
+    response = upload(client_for(user), [mission_op, item, rename])
+    assert response.status_code == 200
+    # Every operation of the mission, set aside with the one reason: the phone keeps it.
+    assert response.json()["set_aside"] == [
+        {"index": i, "reason": "no_entitlement"} for i in range(3)
+    ]
     assert not Mission.objects.filter(owner=user).exists()
+    assert set(SetAsideOperation.objects.values_list("reason", flat=True)) == {"no_entitlement"}
 
 
 def test_an_unused_op_pass_lets_a_free_user_share_a_new_mission():
