@@ -1,12 +1,12 @@
 """Who may share what: every sharing check in one place.
 
-Each enforcement point (joining, the sync pass, uploads, live locations, the events feed and
-seat limits) asks this module, so the rules change here and nowhere else. Today every rule is
-"the user has an active subscription" and the seat cap is the site-wide setting.
+Sharing is paid and only the host pays. A mission is shared while it is running
+(`sharing_state`): started by its host, not ended, used in the last `idle_end_hours`, and
+covered by the host's subscription or the Op Pass bound to it. That is worked out each time it
+is read, so a lapse or an idle mission needs no job. Members need no subscription.
 
-It also says whether a mission is running (`sharing_state`): started by its host, not ended,
-used in the last `idle_end_hours`, and covered by the host's subscription or the Op Pass bound
-to it. That is worked out each time it is read, so a lapse or an idle mission needs no job.
+Each enforcement point (joining, uploads, live locations) asks this module, so the rules change
+here and nowhere else.
 """
 
 from dataclasses import dataclass
@@ -16,14 +16,10 @@ from django.utils import timezone
 
 from core.exceptions import ApiError
 from core.site_settings import get_site_settings
-from missions.access import seats_used
 from missions.models import Mission, MissionMember
 
-from .access import active_subscription, history_cutoff
+from .access import active_subscription
 from .models import Subscription
-
-SUBSCRIPTION_REQUIRED = "subscription_required"
-SUBSCRIPTION_REQUIRED_DETAIL = "A subscription is needed to sync and share missions."
 
 # A mission's sharing state (sharing_state), in the order they are checked.
 NOT_STARTED = "not_started"
@@ -32,6 +28,9 @@ IDLE = "idle"
 LAPSED = "lapsed"
 RUNNING = "running"
 SHARING_STATES = (NOT_STARTED, ENDED, IDLE, LAPSED, RUNNING)
+
+MISSION_NOT_RUNNING = "mission_not_running"
+MISSION_NOT_RUNNING_DETAIL = "This mission isn't running. Its host needs to start it first."
 
 
 @dataclass(frozen=True)
@@ -48,69 +47,48 @@ class Decision:
 
 
 ALLOWED = Decision(True)
-
-
-def _subscribed(user, at: datetime | None = None) -> Decision:
-    if active_subscription(user, at=at) is None:
-        return Decision(False, SUBSCRIPTION_REQUIRED, SUBSCRIPTION_REQUIRED_DETAIL)
-    return ALLOWED
-
-
-def _require_subscription(user) -> Subscription:
-    subscription = active_subscription(user)
-    if subscription is None:
-        raise ApiError(SUBSCRIPTION_REQUIRED, SUBSCRIPTION_REQUIRED_DETAIL, 403)
-    return subscription
-
-
-def require_can_join(user) -> None:
-    """Accepting an invite or asking to join (403 subscription_required)."""
-    _subscribed(user).raise_if_refused()
-
-
-def sync_pass_until(user) -> datetime | None:
-    """The latest a sync pass may last (None: no limit beyond the pass's own few minutes);
-    raises 403 subscription_required when none is allowed."""
-    return _require_subscription(user).expires_at
-
-
-def require_can_upload(user) -> None:
-    """Uploading a batch at all (403 subscription_required, before the body is read)."""
-    _subscribed(user).raise_if_refused()
-
-
-def edit_counts(user, mission: Mission, at: datetime, *, owner: bool) -> bool:
-    """Whether an uploaded edit made at `at` (the device's time) applies. False means it is set
-    aside. The mission's owner's edits always count."""
-    if owner:
-        return True
-    return _subscribed(user, at=at).allowed
+NOT_RUNNING = Decision(False, MISSION_NOT_RUNNING, MISSION_NOT_RUNNING_DETAIL)
 
 
 def can_share_live(user, mission: Mission) -> Decision:
     """Sharing and seeing live positions in a mission the user is an active member of."""
-    return _subscribed(user)
+    return ALLOWED if is_running(mission) else NOT_RUNNING
 
 
-def events_cutoff(user, mission: Mission) -> datetime | None:
-    """Events received before this are visible in the mission's feed; None means no limit."""
-    return history_cutoff(user)
+def require_can_join(mission: Mission) -> None:
+    """Someone joining (accepting an invite, or approved): the mission is running (409
+    mission_not_running) and has a free seat (409 mission_full). A host who downgraded below
+    the players they have keeps them all, but no one new can join."""
+    at = timezone.now()
+    if not is_running(mission, at):
+        raise ApiError(MISSION_NOT_RUNNING, MISSION_NOT_RUNNING_DETAIL, 409)
+    seats, count = mission_seats(mission, at), players(mission)
+    if count >= seats:
+        raise ApiError(
+            "mission_full",
+            f"This mission is full: {count} of {seats} players. Its host can remove players or"
+            " upgrade.",
+            409,
+            data={"players": count, "seats": seats},
+        )
+
+
+def edit_counts(mission: Mission, at: datetime, *, owner: bool) -> bool:
+    """Whether an uploaded edit made at `at` (the device's time) applies; False means it is set
+    aside. The owner's edits always count. A member's count while the mission runs, and when
+    they were made during its latest run (offline edits that arrive after it stopped)."""
+    if owner:
+        return True
+    now = timezone.now()
+    if is_running(mission, now):
+        return True
+    stopped = run_stopped_at(mission, now)
+    return stopped is not None and mission.started_at <= at <= stopped
 
 
 def tier_seats(plan: str) -> int:
     """How many players (the host included) a mission on this tier may have."""
     return getattr(get_site_settings(), f"{plan}_seats")
-
-
-def seat_cap(mission: Mission) -> int:
-    """How many seats the mission has."""
-    return get_site_settings().max_mission_seats
-
-
-def require_free_seat(mission: Mission) -> None:
-    """A new invite or join request needs a free seat (400 mission_full)."""
-    if seats_used(mission) >= seat_cap(mission):
-        raise ApiError("mission_full", "This mission has no free seats.", 400)
 
 
 def idle_after() -> timedelta:
@@ -175,3 +153,29 @@ def sharing_state(mission: Mission, at: datetime | None = None) -> str:
 
 def is_running(mission: Mission, at: datetime | None = None) -> bool:
     return sharing_state(mission, at) == RUNNING
+
+
+def _covered_until(mission: Mission, at: datetime) -> datetime | None:
+    """When the host's cover for this mission last ran out before `at`."""
+    ends = []
+    if mission.owner_id is not None:
+        ends += Subscription.objects.filter(
+            user_id=mission.owner_id,
+            kind=Subscription.Kind.SUBSCRIPTION,
+            expires_at__lte=at,
+        ).values_list("expires_at", flat=True)
+    ends += mission.op_passes.filter(expires_at__lte=at).values_list("expires_at", flat=True)
+    return max(ends, default=None)
+
+
+def run_stopped_at(mission: Mission, at: datetime | None = None) -> datetime | None:
+    """When the mission's latest run stopped; None while running or if it never ran."""
+    at = at or timezone.now()
+    state = sharing_state(mission, at)
+    if state == ENDED:
+        return mission.ended_at
+    if state == IDLE and mission.last_activity_at is not None:
+        return mission.last_activity_at + idle_after()
+    if state == LAPSED:
+        return _covered_until(mission, at)
+    return None

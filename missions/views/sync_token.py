@@ -11,7 +11,6 @@ from core.schema import error_responses
 from core.site_settings import get_site_settings
 from missions.serializers import SyncTokenSerializer
 from missions.upload_serializers import field_limits
-from subscriptions.entitlements import sync_pass_until
 
 
 class SyncTokenView(APIView):
@@ -23,18 +22,17 @@ class SyncTokenView(APIView):
         tags=["Sync"],
         summary="Get a sync pass",
         description=(
-            "A short-lived pass (a few minutes, never past the end of the subscription) for"
+            "A short-lived pass (a few minutes) for"
             " connecting to PowerSync at `endpoint`, with the upload `limits` to check edits"
-            " against before queueing them. Ask again when it expires.\n\n"
-            "- **403 `subscription_required`:** no active subscription; sync is off.\n"
+            " against before queueing them. Ask again when it expires. Any signed-in user with a"
+            " confirmed email gets one: the stream only holds missions they belong to.\n\n"
             "- **503 `sync_unavailable`:** this server doesn't offer sync."
         ),
     )
     def post(self, request):
-        until = sync_pass_until(request.user)
         if not settings.POWERSYNC_URL:
             raise ApiError("sync_unavailable", "Sync isn't available on this server.", 503)
-        token, expires_at = encode_sync(request.user, until)
+        token, expires_at = encode_sync(request.user)
         site = get_site_settings()
         body = {
             "token": token,

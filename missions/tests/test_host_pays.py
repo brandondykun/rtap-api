@@ -1,0 +1,212 @@
+"""Only the host pays: members need no subscription, and a mission is shared while it runs."""
+
+import time
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from core.models import SiteSettings
+from missions.models import MapItem, Mission, MissionInvite, MissionMember, SetAsideOperation
+
+from .conftest import client_for, make_mission, make_user, upload
+from .test_upload_map_data import item_data, overlay_data
+
+pytestmark = pytest.mark.django_db
+
+
+def ms(dt):
+    return int(dt.timestamp() * 1000)
+
+
+def _put_item(mission, at):
+    return {
+        "op": "PUT",
+        "type": "map_items",
+        "id": str(uuid.uuid4()),
+        "data": item_data(mission, at),
+    }
+
+
+def _ran_and_ended():
+    """A mission that ran from 10 h ago until it was ended 5 h ago, with a free member."""
+    now = timezone.now().replace(microsecond=0)  # whole ms, so edits can sit on a boundary
+    owner = make_user("owner@example.com")
+    member = make_user("member@example.com", subscribed=False)
+    mission = make_mission(owner, members=[member])
+    Mission.objects.filter(pk=mission.pk).update(
+        started_at=now - timedelta(hours=10),
+        last_activity_at=now - timedelta(hours=5),
+        ended_at=now - timedelta(hours=5),
+    )
+    mission.refresh_from_db()
+    return now, owner, member, mission
+
+
+def test_a_free_user_can_upload_a_new_mission():
+    user = make_user("a@x.com", subscribed=False)
+    now = int(time.time() * 1000)
+    operation = {
+        "op": "PUT",
+        "type": "missions",
+        "id": str(uuid.uuid4()),
+        "data": {"name": "Op", "created_at": now, "updated_at": now},
+    }
+    assert upload(client_for(user), [operation]).status_code == 200
+    assert Mission.objects.filter(owner=user).exists()
+
+
+def test_a_free_member_edits_a_running_mission():
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com", subscribed=False)
+    mission = make_mission(owner, members=[member])
+    response = upload(client_for(member), [_put_item(mission, ms(timezone.now()))])
+    assert response.json()["set_aside"] == []
+
+
+def test_a_free_member_can_invite_and_a_free_user_accept():
+    owner = make_user("o@x.com")
+    member = make_user("m@x.com", subscribed=False)
+    invitee = make_user("t@x.com", subscribed=False)
+    mission = make_mission(owner, members=[member])
+    Mission.objects.filter(pk=mission.pk).update(members_can_invite=True)
+    response = client_for(member).post(
+        f"/api/v1/missions/{mission.id}/invites/", {"public_id": invitee.public_id}, format="json"
+    )
+    assert response.status_code == 201
+    invite = MissionInvite.objects.get()
+    assert client_for(invitee).post(f"/api/v1/invites/{invite.id}/accept/").status_code == 200
+    assert MissionMember.objects.filter(mission=mission, user=invitee).exists()
+
+
+def test_invites_to_a_stopped_mission_wait_until_it_runs():
+    owner = make_user("o@x.com")
+    invitee = make_user("t@x.com", subscribed=False)
+    mission = make_mission(owner, started=False)
+    response = client_for(owner).post(
+        f"/api/v1/missions/{mission.id}/invites/", {"public_id": invitee.public_id}, format="json"
+    )
+    assert response.status_code == 201
+    invite = MissionInvite.objects.get()
+    response = client_for(invitee).post(f"/api/v1/invites/{invite.id}/accept/")
+    assert (response.status_code, response.json()["code"]) == (409, "mission_not_running")
+    assert MissionInvite.objects.filter(pk=invite.pk).exists()  # still there
+    assert client_for(owner).post(f"/api/v1/missions/{mission.id}/start/").status_code == 200
+    assert client_for(invitee).post(f"/api/v1/invites/{invite.id}/accept/").status_code == 200
+
+
+def test_a_lapsed_host_stops_new_joins():
+    owner = make_user("o@x.com", subscribed=False)
+    invitee = make_user("t@x.com", subscribed=False)
+    mission = make_mission(owner)
+    invite = MissionInvite.objects.create(mission=mission, invited_user=invitee, invited_by=owner)
+    response = client_for(invitee).post(f"/api/v1/invites/{invite.id}/accept/")
+    assert response.json()["code"] == "mission_not_running"
+
+
+def test_pending_invites_hold_no_seats():
+    SiteSettings(squad_seats=2).save()
+    owner = make_user("o@x.com")
+    mission = make_mission(owner)
+    invitees = [make_user(f"t{i}@x.com", subscribed=False) for i in range(3)]
+    for invitee in invitees:
+        response = client_for(owner).post(
+            f"/api/v1/missions/{mission.id}/invites/",
+            {"public_id": invitee.public_id},
+            format="json",
+        )
+        assert response.status_code == 201
+    first, second, _ = MissionInvite.objects.order_by("created_at")
+    assert client_for(invitees[0]).post(f"/api/v1/invites/{first.id}/accept/").status_code == 200
+    response = client_for(invitees[1]).post(f"/api/v1/invites/{second.id}/accept/")
+    assert response.status_code == 409
+    assert response.json()["code"] == "mission_full"
+    assert response.json()["data"] == {"players": 2, "seats": 2}
+
+
+def test_a_downgrade_keeps_everyone_but_blocks_joins():
+    owner = make_user("o@x.com")
+    members = [make_user(f"m{i}@x.com", subscribed=False) for i in range(3)]
+    mission = make_mission(owner, members=members)
+    SiteSettings(squad_seats=2).save()  # now 4 players on 2 seats
+    assert mission.members.count() == 4
+    late = make_user("late@x.com", subscribed=False)
+    invite = MissionInvite.objects.create(mission=mission, invited_user=late, invited_by=owner)
+    assert client_for(late).post(f"/api/v1/invites/{invite.id}/accept/").status_code == 409
+    response = upload(client_for(members[0]), [_put_item(mission, ms(timezone.now()))])
+    assert response.json()["set_aside"] == []  # still sharing
+
+
+def test_member_edit_after_the_mission_ended_is_set_aside():
+    now, owner, member, mission = _ran_and_ended()
+    late, during = ms(now - timedelta(hours=3)), ms(now - timedelta(hours=7))
+    response = upload(client_for(member), [_put_item(mission, late), _put_item(mission, during)])
+    assert response.status_code == 200
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "mission_not_running"}]
+    stored = SetAsideOperation.objects.get()
+    assert (stored.reason, stored.mission_id) == ("mission_not_running", mission.pk)
+    assert MapItem.objects.filter(mission=mission).count() == 1
+
+
+def test_edits_on_the_run_boundaries():
+    now, owner, member, mission = _ran_and_ended()
+    start, end = ms(mission.started_at), ms(mission.ended_at)
+    response = upload(
+        client_for(member),
+        [_put_item(mission, start), _put_item(mission, end), _put_item(mission, end + 1)],
+    )
+    assert response.json()["set_aside"] == [{"index": 2, "reason": "mission_not_running"}]
+
+
+def test_member_patch_and_delete_after_the_end_are_set_aside():
+    now, owner, member, mission = _ran_and_ended()
+    t = ms(now - timedelta(hours=7))
+    item = MapItem.objects.create(
+        id=uuid.uuid4(),
+        mission=mission,
+        kind="point",
+        geometry="{}",
+        sidc="1",
+        name="Bridge",
+        created_by="x",
+        created_at=t,
+        updated_at=t,
+    )
+    late = ms(now - timedelta(hours=1))
+    response = upload(
+        client_for(member),
+        [
+            {
+                "op": "PATCH",
+                "type": "map_items",
+                "id": str(item.id),
+                "data": {"name": "Changed", "updated_at": late},
+            },
+            {"op": "DELETE", "type": "map_items", "id": str(item.id), "data": {"updated_at": late}},
+        ],
+    )
+    assert [s["reason"] for s in response.json()["set_aside"]] == ["mission_not_running"] * 2
+    item.refresh_from_db()
+    assert item.name == "Bridge"
+
+
+def test_the_owner_edits_a_stopped_mission():
+    now, owner, member, mission = _ran_and_ended()
+    operation = {
+        "op": "PUT",
+        "type": "overlays",
+        "id": str(uuid.uuid4()),
+        "data": overlay_data(mission, t=ms(now)),
+    }
+    assert upload(client_for(owner), [operation]).json()["set_aside"] == []
+
+
+def test_departing_still_wins_over_not_running():
+    now, owner, member, mission = _ran_and_ended()
+    MissionMember.objects.filter(mission=mission, user=member).update(
+        state=MissionMember.State.DEPARTING
+    )
+    response = upload(client_for(member), [_put_item(mission, ms(now))])
+    assert response.status_code == 422
+    assert response.json()["code"] == "mission_departing"

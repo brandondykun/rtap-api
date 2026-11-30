@@ -18,8 +18,17 @@ ROW_DELETED = "row_deleted"  # the row the operation edits is gone
 MISSION_DELETED = "mission_deleted"  # its mission is gone (or soft deleted: the owner's edits)
 LINKED_ROW_DELETED = "linked_row_deleted"  # a link's item or overlay is gone
 # an edit to someone else's mission made while the uploader had no active subscription
+# No longer given (a member's own lapse no longer matters); older stored set-asides keep it.
 EDITED_WHILE_LAPSED = "edited_while_lapsed"
-SET_ASIDE_REASONS = (ROW_DELETED, MISSION_DELETED, LINKED_ROW_DELETED, EDITED_WHILE_LAPSED)
+# A member's edit to a mission that wasn't running, made outside its latest run.
+MISSION_NOT_RUNNING = "mission_not_running"
+SET_ASIDE_REASONS = (
+    ROW_DELETED,
+    MISSION_DELETED,
+    LINKED_ROW_DELETED,
+    EDITED_WHILE_LAPSED,
+    MISSION_NOT_RUNNING,
+)
 BIGINT_MAX = 2**63 - 1
 INT_MIN, INT_MAX = -(2**31), 2**31 - 1
 

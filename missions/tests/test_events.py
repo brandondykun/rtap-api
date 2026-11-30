@@ -818,47 +818,16 @@ def add_event_at(mission, received_at):
     return event.pk
 
 
-def test_lapsed_member_sees_events_received_before_their_last_subscription_ended():
-    from datetime import timedelta
-
-    from django.utils import timezone
-
-    from subscriptions.models import Subscription
-
-    owner = make_user("o@x.com")
-    member = make_user("m@x.com", subscribed=False)
-    mission = make_mission(owner, members=[member])
-    now = timezone.now()
-
-    def sub(start_days, end_days):
-        Subscription.objects.create(
-            user=member,
-            starts_at=now - timedelta(days=start_days),
-            expires_at=now - timedelta(days=end_days),
-        )
-
-    sub(100, 90)  # A
-    first = add_event_at(mission, now - timedelta(days=95))
-    between = add_event_at(mission, now - timedelta(days=80))
-    sub(70, 60)  # B
-    during = add_event_at(mission, now - timedelta(days=65))
-    add_event_at(mission, now - timedelta(days=10))
-
-    res = client_for(member).get(events_url(mission))
-    assert res.status_code == 200, res.json()
-    assert {e["id"] for e in res.json()["results"]} == {first, between, during}
-
-
-def test_never_subscribed_member_sees_no_events():
+def test_a_free_member_sees_every_event():
     from django.utils import timezone
 
     owner = make_user("o@x.com")
     member = make_user("m@x.com", subscribed=False)
     mission = make_mission(owner, members=[member])
-    add_event_at(mission, timezone.now())
+    event = add_event_at(mission, timezone.now())
     res = client_for(member).get(events_url(mission))
     assert res.status_code == 200
-    assert res.json()["results"] == []
+    assert [e["id"] for e in res.json()["results"]] == [event]
 
 
 def test_subscribed_member_sees_every_event():

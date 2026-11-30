@@ -27,7 +27,9 @@ from dataclasses import dataclass
 TOKEN_INVALID = "token_invalid"
 SESSION_REVOKED = "session_revoked"
 NOT_A_MEMBER = "not_a_member"
+# No longer sent (members need no subscription); its close code stays reserved.
 SUBSCRIPTION_REQUIRED = "subscription_required"
+MISSION_NOT_RUNNING = "mission_not_running"
 LIVE_UNAVAILABLE = "live_unavailable"
 AUTH_TIMEOUT = "auth_timeout"
 BAD_MESSAGE = "bad_message"
@@ -43,6 +45,7 @@ CLOSE_CODES = {
     AUTH_TIMEOUT: 4006,
     BAD_MESSAGE: 4007,
     # The server failed handling a message (database or Redis error); the app may reconnect.
+    MISSION_NOT_RUNNING: 4008,
     INTERNAL_ERROR: 1011,
 }
 

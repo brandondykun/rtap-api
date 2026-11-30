@@ -3,10 +3,12 @@ import pytest
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.test import override_settings
+from django.utils import timezone
 
 from live import hooks, views
 from live import store as store_module
 from live.store import LiveStore
+from missions.models import Mission, MissionMember
 from missions.tests.conftest import client_for, make_mission, make_user
 from subscriptions.models import Subscription
 
@@ -87,15 +89,19 @@ def test_post_not_member_404(mission):
     assert response.json()["code"] == "not_found"
 
 
-def test_post_no_subscription_403(mission):
-    nosub = make_user("sub@example.com", subscribed=False)
-    from missions.models import MissionMember
+def test_post_from_a_free_member(mission):
+    free = make_user("free@example.com", subscribed=False)
+    MissionMember.objects.create(mission=mission, user=free, state=MissionMember.State.ACTIVE)
+    response = client_for(free).post(url(mission), body(), format="json")
+    assert response.status_code == 204
+    assert not Subscription.objects.filter(user=free).exists()
 
-    MissionMember.objects.create(mission=mission, user=nosub, state=MissionMember.State.ACTIVE)
-    response = client_for(nosub).post(url(mission), body(), format="json")
-    assert response.status_code == 403
-    assert response.json()["code"] == "subscription_required"
-    assert not Subscription.objects.filter(user=nosub).exists()
+
+def test_post_to_a_mission_not_running_409(mission, bob):
+    Mission.objects.filter(pk=mission.pk).update(ended_at=timezone.now())
+    response = client_for(bob).post(url(mission), body(), format="json")
+    assert response.status_code == 409
+    assert response.json()["code"] == "mission_not_running"
 
 
 def test_post_rate_limited_429(mission, bob, monkeypatch):

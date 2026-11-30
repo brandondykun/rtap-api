@@ -46,7 +46,7 @@ class SiteSettings(models.Model):
         help_text="Off: invites can't be sent or accepted. Uploads still work.",
     )
     max_mission_seats = models.PositiveIntegerField(
-        default=50, help_text="Members plus pending invites per mission. At least 2."
+        default=50, help_text="No longer used: seats come from the host's tier (below)."
     )
     # The pre-deploy migration runs while the old code, which doesn't know the columns, serves.
     squad_seats = models.PositiveIntegerField(

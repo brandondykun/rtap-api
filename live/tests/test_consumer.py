@@ -121,10 +121,15 @@ def dave(db):
     return make_user("dave@example.com", subscribed=False)
 
 
-async def test_no_subscription_4004(alice, dave):
+async def test_a_free_member_shares(alice, dave):
     mission = await database_sync_to_async(make_mission)(alice, members=[dave])
+    await joined(mission, await token(dave))
+
+
+async def test_mission_not_running_4008(alice, dave):
+    mission = await database_sync_to_async(make_mission)(alice, members=[dave], started=False)
     phone = await open_phone(mission.id, await token(dave))
-    assert await phone.closed() == (4004, "subscription_required")
+    assert await phone.closed() == (4008, "mission_not_running")
 
 
 async def test_setting_off_4005(mission, alice):
@@ -444,28 +449,24 @@ async def test_sweep_handover_broadcast(monkeypatch, clock, mission, alice, bob)
 # Re-checks
 
 
-async def test_recheck_closes_when_subscription_ends(monkeypatch, mission, alice):
+async def test_recheck_closes_when_the_host_lapses(monkeypatch, mission, alice, bob):
     assert consumers.RECHECK_S == 60
     monkeypatch.setattr(consumers, "RECHECK_S", 0.05)
-    phone = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(bob))  # a member: the host's lapse stops them too
     await phone.nothing()
-    await database_sync_to_async(
-        lambda: Subscription.objects.filter(user=alice).update(
-            expires_at=timezone.now() - timedelta(seconds=1)
-        )
-    )()
-    assert await phone.closed() == (4004, "subscription_required")
+    await end_subscription(alice)
+    assert await phone.closed() == (4008, "mission_not_running")
 
 
 async def test_recheck_refusal_sends_gone(monkeypatch, clock, store, mission, alice, bob):
     monkeypatch.setattr(consumers, "RECHECK_S", 0.05)
-    watcher = await joined(mission, await token(bob))
-    phone = await joined(mission, await token(alice))
+    watcher = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(bob))
     await phone.send(fix(T))
-    assert await watcher.receive() == shown(alice.public_id)
-    await end_subscription(alice)
-    assert await phone.closed() == (4004, "subscription_required")
-    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    assert await watcher.receive() == shown(bob.public_id)
+    await drop_member(mission, bob)
+    assert await phone.closed() == (4003, "not_a_member")
+    assert await watcher.receive() == {"type": "gone", "publicId": bob.public_id}
     assert store.snapshot(str(mission.id), T) == []
 
 
@@ -504,6 +505,15 @@ async def test_closed_phone_hands_over_its_position(clock, store, mission, alice
     assert store.snapshot(str(mission.id), T) == []
 
 
+async def drop_member(mission, user):
+    """Make the user departing without the live hook, so only a re-check notices."""
+    await database_sync_to_async(
+        lambda: MissionMember.objects.filter(mission=mission, user=user).update(
+            state=MissionMember.State.DEPARTING
+        )
+    )()
+
+
 async def end_subscription(user):
     await database_sync_to_async(
         lambda: Subscription.objects.filter(user=user).update(
@@ -517,8 +527,8 @@ async def test_recheck_refusal_racing_a_position_leaves_nothing(
 ):
     """The re-check closes the phone while its put is still running: the put must not stick."""
     monkeypatch.setattr(consumers, "RECHECK_S", 0.05)
-    watcher = await joined(mission, await token(bob))
-    phone = await joined(mission, await token(alice))
+    watcher = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(bob))
     entered, release = threading.Event(), threading.Event()
     put = store.put
 
@@ -530,10 +540,10 @@ async def test_recheck_refusal_racing_a_position_leaves_nothing(
     monkeypatch.setattr(store, "put", gated_put)
     await phone.send(fix(T))
     assert await asyncio.to_thread(entered.wait, 1)
-    await end_subscription(alice)
-    assert await phone.closed() == (4004, "subscription_required")
+    await drop_member(mission, bob)
+    assert await phone.closed() == (4003, "not_a_member")
     release.set()
-    assert await watcher.receive() == {"type": "gone", "publicId": alice.public_id}
+    assert await watcher.receive() == {"type": "gone", "publicId": bob.public_id}
     await watcher.nothing()
     assert store.snapshot(str(mission.id), T) == []
 

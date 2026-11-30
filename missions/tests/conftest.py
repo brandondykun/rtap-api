@@ -33,10 +33,11 @@ def client_for(user):
     return client
 
 
-def make_mission(owner, *, members=(), name="Op"):
-    import uuid
-
+def make_mission(owner, *, members=(), name="Op", started=True):
+    """A mission, running unless `started` is False (running also needs the owner covered:
+    make_user subscribes by default)."""
     now = int(time.time() * 1000)
+    at = timezone.now() if started else None
     mission = Mission.objects.create(
         id=uuid.uuid4(),
         name=name,
@@ -44,6 +45,8 @@ def make_mission(owner, *, members=(), name="Op"):
         created_by=owner.public_id,
         created_at=now,
         updated_at=now,
+        started_at=at,
+        last_activity_at=at,
     )
     MissionMember.objects.create(mission=mission, user=owner)
     for member in members:

@@ -80,17 +80,13 @@ def encode_refresh(session: "Session") -> tuple[str, datetime]:
     return _encode(claims, now, expires_at), expires_at
 
 
-def encode_sync(user, cap: datetime | None) -> tuple[str, datetime]:
-    """A short sync pass for PowerSync (audience JWT_SYNC_AUDIENCE), expiring no later than
-    `cap` (the end of the user's subscription; None when it has no end). This API never
-    decodes it."""
+def encode_sync(user) -> tuple[str, datetime]:
+    """A short sync pass for PowerSync (audience JWT_SYNC_AUDIENCE). This API never decodes
+    it."""
     kid, key = keys.signing_key()
     # Whole seconds, as the JWT carries them, so expires_at is exactly the token's exp.
     now = timezone.now().replace(microsecond=0)
     expires_at = now + timedelta(minutes=settings.SYNC_TOKEN_MINUTES)
-    if cap is not None:
-        expires_at = min(expires_at, cap)
-    expires_at = expires_at.replace(microsecond=0)
     payload = {
         "sub": str(user.id),
         "typ": "sync",

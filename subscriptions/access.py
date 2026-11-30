@@ -1,9 +1,7 @@
-from datetime import UTC, datetime
+from datetime import datetime
 
 from django.db.models import F, Q
 from django.utils import timezone
-
-from core.exceptions import ApiError
 
 from .models import Subscription
 
@@ -40,24 +38,3 @@ def last_ended_at(user) -> datetime | None:
         .values_list("expires_at", flat=True)
         .first()
     )
-
-
-def history_cutoff(user) -> datetime | None:
-    """Events received before this are visible to the user; None means no limit.
-
-    None while subscribed. Otherwise the end of their latest ended subscription, or the epoch
-    (nothing visible) if they never had one."""
-    if active_subscription(user) is not None:
-        return None
-    return last_ended_at(user) or datetime.fromtimestamp(0, tz=UTC)
-
-
-def require_subscription(user) -> Subscription:
-    subscription = active_subscription(user)
-    if subscription is None:
-        raise ApiError(
-            "subscription_required",
-            "A subscription is needed to sync and share missions.",
-            403,
-        )
-    return subscription

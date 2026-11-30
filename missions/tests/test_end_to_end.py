@@ -20,7 +20,7 @@ pytestmark = pytest.mark.django_db
 GEOMETRY = '{"type": "Point", "coordinates": [1.5, -2.0]}'
 
 
-def register_and_confirm(email):
+def register_and_confirm(email, subscribe=True):
     client = APIClient()
     res = client.post(
         "/api/v1/auth/register/",
@@ -39,23 +39,22 @@ def register_and_confirm(email):
     assert res.status_code == 200, res.content
     # The confirmed claim is in the new access token.
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.json()['tokens']['access']}")
-    # Sharing and upload need a subscription: take the development test grant.
-    with override_settings(SUBSCRIPTION_TEST_GRANTS=True):
-        res = client.post("/api/v1/subscriptions/test/")
-    assert res.status_code == 201, res.content
+    if subscribe:
+        # Only the host pays: take the development test grant.
+        with override_settings(SUBSCRIPTION_TEST_GRANTS=True):
+            res = client.post("/api/v1/subscriptions/test/")
+        assert res.status_code == 201, res.content
     return client, User.objects.get(email=email)
 
 
 def now_ms():
-    """The edit time for an upload, 1 ms ahead: truncated to the millisecond, the clock can
-    fall before the test grant's `starts_at` (microseconds) and the edit would be set aside
-    as made while lapsed. The server clamps it to its own clock."""
+    """The edit time for an upload, 1 ms ahead; the server clamps it to its own clock."""
     return int(time.time() * 1000) + 1
 
 
 def test_sharing_flow():
     a_client, a = register_and_confirm("a@example.com")
-    b_client, b = register_and_confirm("b@example.com")
+    b_client, b = register_and_confirm("b@example.com", subscribe=False)
 
     mission_id, item_id, t = uuid.uuid4(), uuid.uuid4(), now_ms()
     res = upload(
@@ -70,6 +69,8 @@ def test_sharing_flow():
         ],
     )
     assert res.status_code == 200, res.content
+    res = a_client.post(f"/api/v1/missions/{mission_id}/start/")
+    assert res.json()["running"] is True, res.content
 
     res = a_client.post(
         f"/api/v1/missions/{mission_id}/invites/", {"public_id": b.public_id}, format="json"

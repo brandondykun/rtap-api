@@ -28,7 +28,7 @@ from missions.serializers import (
     InviteSerializer,
     ReceivedInviteSerializer,
 )
-from subscriptions.entitlements import require_free_seat
+from subscriptions.entitlements import require_can_join
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
 
@@ -104,9 +104,8 @@ class MissionInvitesView(ThrottledView):
             " active member when the mission lets members invite (`not_allowed_to_invite`"
             " otherwise). The caller needs a callsign (`callsign_required`)."
             " Refused when the user doesn't exist (`user_not_found`), is the caller, is already a"
-            " member or already invited, or when the mission has no free seats (`mission_full`;"
-            " members plus pending invites count against the site's seat cap). Needs sharing to"
-            " be on (`sharing_disabled`); rate limited."
+            " member or already invited. Pending invites don't hold seats: seats are checked when"
+            " the invite is accepted. Needs sharing to be on (`sharing_disabled`); rate limited."
         ),
         request=InviteCreateSerializer,
         responses={201: InviteSerializer, **error_responses(400, 401, 403, 404, 429)},
@@ -135,7 +134,6 @@ class MissionInvitesView(ThrottledView):
                 raise ApiError("already_member", "That user is already a member.", 400)
             if mission.invites.filter(invited_user=invitee).exists():
                 raise ApiError("already_invited", "That user already has an invite.", 400)
-            require_free_seat(mission)
             created = MissionInvite.objects.create(
                 mission=mission, invited_user=invitee, invited_by=request.user
             )
@@ -207,16 +205,19 @@ class InviteAcceptView(APIView):
         summary="Accept an invite",
         description=(
             "Join the mission. Returns its id; the mission then reaches the device through sync."
-            " A cancelled invite, or a mission deleted in the meantime, is 404. Needs sharing to"
-            " be on (`sharing_disabled`). The user needs a callsign (`callsign_required`)."
+            " A cancelled invite, or a mission deleted in the meantime, is 404. The mission must be"
+            " running (409 `mission_not_running`) and have a free seat (409 `mission_full`, with"
+            " `players` and `seats`); the invite stays so it can be accepted later. Needs sharing"
+            " to be on (`sharing_disabled`). The user needs a callsign (`callsign_required`)."
         ),
         request=None,
-        responses={200: InviteAcceptedSerializer, **error_responses(401, 403, 404)},
+        responses={200: InviteAcceptedSerializer, **error_responses(401, 403, 404, 409)},
     )
     def post(self, request, invite_id):
         require_callsign(request.user)
         with transaction.atomic():
             invite, mission = _lock_my_invite_and_mission(request.user, invite_id)
+            require_can_join(mission)
             events.record_invite(mission, request.user, invite, events.ACCEPTED)
             invite.delete()
             join_mission(mission, request.user, actor=request.user)

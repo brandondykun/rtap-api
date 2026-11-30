@@ -15,7 +15,6 @@ from core.schema import error_responses
 from core.site_settings import get_site_settings
 from missions.upload import apply_batch, ensure_storable, invalid, store_refusal
 from missions.upload_serializers import UploadResponseSerializer, UploadSerializer
-from subscriptions.entitlements import require_can_upload
 
 
 def _too_large() -> ApiError:
@@ -99,8 +98,6 @@ class SyncUploadView(ThrottledView):
         ),
     )
     def post(self, request):
-        # Before the body is read: without a subscription nothing is applied or stored.
-        require_can_upload(request.user)
         site = get_site_settings()
         length = _content_length(request.META)
         # Django can't read a body over DATA_UPLOAD_MAX_MEMORY_SIZE; anything up to it is read,

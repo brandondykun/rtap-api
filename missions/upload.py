@@ -36,9 +36,9 @@ from .models import (
 )
 from .sharing import note_activity
 from .upload_serializers import (
-    EDITED_WHILE_LAPSED,
     LINKED_ROW_DELETED,
     MISSION_DELETED,
+    MISSION_NOT_RUNNING,
     ROW_DELETED,
     MapItemDataSerializer,
     MapItemOverlayDataSerializer,
@@ -96,13 +96,14 @@ class Context:
         self.set_aside.append(SetAside(index=index, reason=reason))
 
 
-def set_aside_if_lapsed(ctx: Context, index: int, mission: Mission, at_ms: int) -> bool:
-    """Set aside an edit to a mission the user doesn't own when they had no active subscription
-    at the edit's time (`at_ms`, client milliseconds). True when it was set aside."""
+def set_aside_if_not_running(ctx: Context, index: int, mission: Mission, at_ms: int) -> bool:
+    """Set aside a member's edit (not the owner's) to a mission that isn't running, unless it
+    was made (`at_ms`, client milliseconds) during the mission's latest run. True when it was
+    set aside."""
     at = datetime.fromtimestamp(at_ms / 1000, tz=UTC)
-    if edit_counts(ctx.user, mission, at, owner=is_owner(ctx.user, mission)):
+    if edit_counts(mission, at, owner=is_owner(ctx.user, mission)):
         return False
-    ctx.set_aside_operation(index, EDITED_WHILE_LAPSED, mission.pk)
+    ctx.set_aside_operation(index, MISSION_NOT_RUNNING, mission.pk)
     return True
 
 
@@ -338,7 +339,7 @@ class MissionHandler(TableHandler):
                 raise forbidden(index, "Only the mission's owner can change it.")
         values = validated(index, MissionDataSerializer, data, partial=True)
         at = edit_time(values, ctx.now_ms)
-        if set_aside_if_lapsed(ctx, index, mission, at):
+        if set_aside_if_not_running(ctx, index, mission, at):
             return
         name = mission.name
         written = apply_fields(mission, self._values(values), at)
@@ -440,7 +441,7 @@ class ChildHandler(TableHandler):
             require_member(ctx, index, mission)
             values = validated(index, self.data_serializer, data, partial=False)
             self._check_unchanged(index, row, values)
-            if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
+            if set_aside_if_not_running(ctx, index, mission, edit_time(values, ctx.now_ms)):
                 return
             self._write(ctx, mission, row, values)
             return
@@ -460,7 +461,7 @@ class ChildHandler(TableHandler):
         if mission is None or mission.deleted_at is not None:
             ctx.set_aside_operation(index, MISSION_DELETED, values["mission_id"])
             return
-        if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
+        if set_aside_if_not_running(ctx, index, mission, edit_time(values, ctx.now_ms)):
             return
         try:
             self.create(ctx, index, id, mission, values)
@@ -500,7 +501,7 @@ class ChildHandler(TableHandler):
         require_member(ctx, index, mission)
         values = validated(index, self.data_serializer, data, partial=True)
         self._check_unchanged(index, row, values)
-        if set_aside_if_lapsed(ctx, index, mission, edit_time(values, ctx.now_ms)):
+        if set_aside_if_not_running(ctx, index, mission, edit_time(values, ctx.now_ms)):
             return
         self._write(ctx, mission, row, values)
 
@@ -515,7 +516,7 @@ class ChildHandler(TableHandler):
             return
         require_member(ctx, index, mission)
         at = delete_time(data, ctx.now_ms)
-        if set_aside_if_lapsed(ctx, index, mission, at):
+        if set_aside_if_not_running(ctx, index, mission, at):
             return
         link_handler = HANDLERS[MapItemOverlayHandler.table]
         for link in self.cascaded_links(

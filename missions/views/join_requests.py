@@ -24,7 +24,7 @@ from missions.serializers import (
     JoinRequestSerializer,
     MissionJoinRequestSerializer,
 )
-from subscriptions.entitlements import require_free_seat
+from subscriptions.entitlements import require_can_join
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
 PENDING = MissionJoinRequest.State.PENDING
@@ -98,8 +98,8 @@ class MyJoinRequestsView(ThrottledView):
             "Send the join code from a mission's QR. An owner or a member (when the mission lets"
             " members invite) can then approve or decline. An unknown or reset code is 404"
             " `join_code_invalid`; an active member gets `already_member`, a pending request"
-            " `already_requested`, a mission with no free seat `mission_full` (members, pending"
-            " invites and pending requests count). A declined request goes back to pending."
+            " `already_requested`. Pending requests don't hold seats: seats are checked on"
+            " approval. A declined request goes back to pending."
             " Needs a callsign (`callsign_required`) and sharing to be on (`sharing_disabled`);"
             " rate limited."
         ),
@@ -134,7 +134,6 @@ class MyJoinRequestsView(ThrottledView):
             existing = mission.join_requests.filter(user=request.user).first()
             if existing is not None and existing.state == PENDING:
                 raise ApiError("already_requested", "You already asked to join.", 400)
-            require_free_seat(mission)
             if existing is None:
                 join_request = MissionJoinRequest.objects.create(mission=mission, user=request.user)
             else:
@@ -221,10 +220,12 @@ class JoinRequestApproveView(APIView):
             " through sync) and any invite to them is dropped. The owner can approve, and so can"
             " any active member when the mission lets members invite (`not_allowed_to_invite`"
             " otherwise). The approver needs a callsign (`callsign_required`). A request that was"
-            " withdrawn or already answered is 404."
+            " withdrawn or already answered is 404. The mission must be running (409"
+            " `mission_not_running`) and have a free seat (409 `mission_full`, with `players` and"
+            " `seats`); the request stays pending."
         ),
         request=None,
-        responses={200: InviteAcceptedSerializer, **error_responses(401, 403, 404)},
+        responses={200: InviteAcceptedSerializer, **error_responses(401, 403, 404, 409)},
     )
     def post(self, request, mission_id, request_id):
         with transaction.atomic():
@@ -232,6 +233,7 @@ class JoinRequestApproveView(APIView):
             require_callsign(request.user)
             mission, join_request = _lock_pending_request(mission_id, request_id)
             _require_can_invite(request.user, mission)
+            require_can_join(mission)
             events.record_join_request(mission, request.user, join_request, events.ACCEPTED)
             requester = join_request.user
             join_request.delete()
