@@ -197,6 +197,13 @@ SYNC_TOKEN_MINUTES = int(os.environ.get("SYNC_TOKEN_MINUTES", "5"))
 # Development only: lets a confirmed user turn a test subscription on and off.
 SUBSCRIPTION_TEST_GRANTS = env_bool("SUBSCRIPTION_TEST_GRANTS", False)
 
+# Store purchases through RevenueCat. The webhook (POST /api/v1/subscriptions/revenuecat/) only
+# accepts requests whose Authorization header is exactly REVENUECAT_WEBHOOK_AUTH (the value set on
+# the RevenueCat webhook); empty turns the webhook off (404). Each event makes the server fetch the
+# customer with REVENUECAT_API_KEY, a secret (sk_) key, and mirror their purchases.
+REVENUECAT_WEBHOOK_AUTH = os.environ.get("REVENUECAT_WEBHOOK_AUTH", "")
+REVENUECAT_API_KEY = os.environ.get("REVENUECAT_API_KEY", "")
+
 # Live locations: members of a shared mission see each other over a websocket (uvicorn serves
 # ASGI). Redis carries the channel layer and the position store; without REDIS_URL the channel
 # layer stays in process, which is only right for tests and a single local process.

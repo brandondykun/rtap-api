@@ -1,0 +1,44 @@
+{
+  "about": "A Squad Op Pass is bought: unused until a mission is started.",
+  "webhook": {
+    "api_version": "1.0",
+    "event": {
+      "id": "fixture-non_renewing_purchase",
+      "type": "NON_RENEWING_PURCHASE",
+      "event_timestamp_ms": 1767225600000,
+      "app_id": "app_fixture",
+      "app_user_id": "$USER",
+      "original_app_user_id": "$USER",
+      "aliases": [
+        "$USER"
+      ],
+      "product_id": "rtap.pass.squad",
+      "period_type": "NORMAL",
+      "environment": "SANDBOX",
+      "store": "APP_STORE",
+      "entitlement_ids": null,
+      "transaction_id": "2000000000000001",
+      "original_transaction_id": "2000000000000001",
+      "purchased_at_ms": 1767225600000,
+      "expiration_at_ms": null
+    }
+  },
+  "subscriber": {
+    "original_app_user_id": "$USER",
+    "first_seen": "2026-01-01T00:00:00Z",
+    "entitlements": {},
+    "subscriptions": {},
+    "non_subscriptions": {
+      "rtap.pass.squad": [
+        {
+          "id": "pass0001",
+          "purchase_date": "2026-01-01T00:00:00Z",
+          "store": "app_store",
+          "is_sandbox": true,
+          "store_transaction_id": "2000000000000001"
+        }
+      ]
+    },
+    "other_purchases": {}
+  }
+}
