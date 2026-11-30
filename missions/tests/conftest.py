@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.sessions import start_session
 from missions.models import Mission, MissionMember
+from subscriptions import entitlements
 from subscriptions.tests.helpers import subscribe
 
 PASSWORD = "correct horse 42"
@@ -33,10 +34,11 @@ def client_for(user):
     return client
 
 
-def make_mission(owner, *, members=(), name="Op"):
-    import uuid
-
+def make_mission(owner, *, members=(), name="Op", started=True):
+    """A mission, running unless `started` is False (running also needs the owner covered:
+    make_user subscribes by default)."""
     now = int(time.time() * 1000)
+    at = timezone.now() if started else None
     mission = Mission.objects.create(
         id=uuid.uuid4(),
         name=name,
@@ -44,7 +46,12 @@ def make_mission(owner, *, members=(), name="Op"):
         created_by=owner.public_id,
         created_at=now,
         updated_at=now,
+        started_at=at,
+        last_activity_at=at,
     )
+    if started:
+        mission.runs_until = entitlements.compute_runs_until(mission, at)
+        mission.save(update_fields=["runs_until"])
     MissionMember.objects.create(mission=mission, user=owner)
     for member in members:
         MissionMember.objects.create(mission=mission, user=member)

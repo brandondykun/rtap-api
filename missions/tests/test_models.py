@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 
 from core.exceptions import ApiError
 from core.models import SiteSettings
-from missions.access import seats_used, visible_mission_or_404
+from missions.access import visible_mission_or_404
 from missions.models import (
     MapItem,
     MapItemOverlay,
@@ -115,16 +115,6 @@ def test_visible_mission_or_404():
     Mission.objects.filter(pk=mission.pk).update(deleted_at=timezone.now())
     with pytest.raises(ApiError):
         visible_mission_or_404(member, mission.id)
-
-
-def test_seats_used():
-    owner, member, departing, invitee = (make_user(f"{n}@example.com") for n in "abcd")
-    mission = make_mission(owner, members=[member, departing])
-    MissionMember.objects.filter(user=departing).update(
-        state=MissionMember.State.DEPARTING, departure_reason=MissionMember.Reason.REMOVED
-    )
-    MissionInvite.objects.create(mission=mission, invited_user=invitee, invited_by=owner)
-    assert seats_used(mission) == 4 - 1
 
 
 def test_can_share_switch():

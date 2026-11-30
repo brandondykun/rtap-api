@@ -87,35 +87,40 @@ def test_request_errors():
     assert code_of(request_join(user, mission)) == (400, "already_requested")
 
 
-def test_request_needs_callsign_subscription_and_sharing():
+def test_request_needs_callsign_and_sharing_not_a_subscription():
     owner = make_user("o@x.com")
     mission = make_mission(owner)
     assert code_of(request_join(make_user("n@x.com", callsign=""), mission)) == (
         403,
         "callsign_required",
     )
-    assert code_of(request_join(make_user("s@x.com", subscribed=False), mission)) == (
-        403,
-        "subscription_required",
-    )
+    assert request_join(make_user("s@x.com", subscribed=False), mission).status_code == 201
     SiteSettings(sharing_enabled=False).save()
-    assert code_of(request_join(make_user("u@x.com"), mission)) == (403, "sharing_disabled")
-    assert not MissionJoinRequest.objects.exists()
+    late = make_user("u@x.com")
+    assert code_of(request_join(late, mission)) == (403, "sharing_disabled")
+    assert not MissionJoinRequest.objects.filter(user=late).exists()
 
 
-def test_request_refused_when_mission_full():
-    owner, user = make_user("o@x.com"), make_user("u@x.com")
-    mission = make_mission(owner, members=[make_user("m@x.com")])
-    SiteSettings(max_mission_seats=2).save()
-    assert code_of(request_join(user, mission)) == (400, "mission_full")
-
-
-def test_pending_requests_take_seats():
+def test_requests_hold_no_seats_and_approval_checks_them():
     owner = make_user("o@x.com")
     mission = make_mission(owner)
-    SiteSettings(max_mission_seats=2).save()
+    SiteSettings(squad_seats=2).save()
+    first = request_join(make_user("a@x.com", subscribed=False), mission).json()["id"]
+    second = request_join(make_user("b@x.com", subscribed=False), mission).json()["id"]
+    requests = {r.id: r for r in MissionJoinRequest.objects.all()}
+    assert answer(owner, mission, requests[uuid.UUID(first)], "approve").status_code == 200
+    response = answer(owner, mission, requests[uuid.UUID(second)], "approve")
+    assert code_of(response) == (409, "mission_full")
+    assert MissionJoinRequest.objects.get(pk=second).state == "pending"
+
+
+def test_approval_needs_the_mission_running():
+    owner = make_user("o@x.com")
+    mission = make_mission(owner, started=False)
     assert request_join(make_user("a@x.com"), mission).status_code == 201
-    assert code_of(request_join(make_user("b@x.com"), mission)) == (400, "mission_full")
+    join_request = MissionJoinRequest.objects.get()
+    response = answer(owner, mission, join_request, "approve")
+    assert code_of(response) == (409, "mission_not_running")
 
 
 def test_request_throttled():
@@ -145,14 +150,6 @@ def test_declined_request_goes_back_to_pending():
     declined.refresh_from_db()
     assert (declined.state, declined.answered_by, declined.answered_at) == ("pending", None, None)
     assert MissionJoinRequest.objects.count() == 1
-
-
-def test_declined_request_needs_a_seat_to_go_back():
-    owner, user = make_user("o@x.com"), make_user("u@x.com")
-    mission = make_mission(owner, members=[make_user("m@x.com")])
-    MissionJoinRequest.objects.create(mission=mission, user=user, state="declined")
-    SiteSettings(max_mission_seats=2).save()
-    assert code_of(request_join(user, mission)) == (400, "mission_full")
 
 
 def test_my_requests_lists_pending_and_declined_on_live_missions():
@@ -277,7 +274,7 @@ def test_member_approves_when_switch_on():
     assert MissionMember.objects.filter(mission=mission, user=a, state="active").exists()
 
 
-def test_approve_needs_callsign_subscription_and_sharing():
+def test_approve_needs_callsign_and_sharing():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner)
     join_request = MissionJoinRequest.objects.create(mission=mission, user=a)

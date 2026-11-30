@@ -1,7 +1,6 @@
 import pytest
 
-from missions.access import seats_used
-from missions.models import MissionJoinRequest, MissionMember
+from missions.models import MissionMember
 
 from .conftest import make_mission, make_user
 
@@ -37,19 +36,6 @@ def test_callsign_change_updates_member_rows():
     rows = MissionMember.objects.filter(user=other)
     assert rows.count() == 2
     assert {row.callsign for row in rows} == {"NEWCALL"}
-
-
-def test_seats_count_pending_requests_not_declined():
-    owner = make_user("a@example.com")
-    mission = make_mission(owner)
-    assert seats_used(mission) == 1
-    MissionJoinRequest.objects.create(mission=mission, user=make_user("b@example.com"))
-    MissionJoinRequest.objects.create(
-        mission=mission,
-        user=make_user("c@example.com"),
-        state=MissionJoinRequest.State.DECLINED,
-    )
-    assert seats_used(mission) == 2
 
 
 def test_owner_public_id_set_on_create():

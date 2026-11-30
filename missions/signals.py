@@ -7,10 +7,12 @@ from django.db.models.signals import post_delete, post_save, pre_delete, pre_sav
 from django.dispatch import receiver
 
 from accounts.models import User
+from subscriptions.models import Subscription
 
 from . import deleted_rows, events, identity
 from .lifecycle import delete_mission, has_recent_departures
 from .models import MapItemOverlay, MapItemOverlayAlias, Mission, MissionInvite, MissionMember
+from .sharing import host_cover_changed
 
 
 @receiver(pre_delete, sender=User, dispatch_uid="missions_end_owned_missions")
@@ -157,3 +159,11 @@ for _model, _table in deleted_rows.TABLES.items():
     post_delete.connect(
         _record_deleted_row, sender=_model, dispatch_uid=f"missions_record_{_table}"
     )
+
+
+@receiver(post_save, sender=Subscription, dispatch_uid="missions_cover_saved")
+@receiver(post_delete, sender=Subscription, dispatch_uid="missions_cover_deleted")
+def cover_changed(sender, instance, **kwargs):
+    """A host's subscription or Op Pass changed: when their running missions stop follows
+    (synced)."""
+    host_cover_changed(instance.user_id)

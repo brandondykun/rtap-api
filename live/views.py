@@ -44,17 +44,17 @@ class PositionView(APIView):
             "Same checks and rules as the live socket's `position` message. 204 when accepted."
             " A fix more than 30 seconds ahead of the server's clock is stored at the server's"
             " time."
-            " 404 when not an active member, 403 `subscription_required`, 429 `rate_limited` when"
+            " 404 when not an active member, 409 `mission_not_running`, 429 `rate_limited` when"
             " sending faster than once a second per mission, 503 `live_unavailable` when live"
             " locations are off or unavailable."
         ),
         request=PositionSerializer,
-        responses={204: None, **error_responses(400, 401, 403, 404, 429, 503)},
+        responses={204: None, **error_responses(400, 401, 404, 409, 429, 503)},
     )
     def post(self, request, mission_id):
         _require_enabled()
         mission = visible_mission_or_404(request.user, mission_id)
-        can_share_live(request.user, mission).raise_if_refused()
+        can_share_live(request.user, mission).raise_if_refused(409)
         note_activity([mission.pk])
         data = request.data if isinstance(request.data, dict) else {}
         try:

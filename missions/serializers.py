@@ -124,8 +124,10 @@ class MissionSharingSerializer(serializers.Serializer):
     running = serializers.BooleanField()
     started_at = serializers.DateTimeField(allow_null=True, help_text="The latest start.")
     ended_at = serializers.DateTimeField(allow_null=True)
-    idle_ends_at = serializers.DateTimeField(
-        allow_null=True, help_text="While running: when it ends unless it is used before then."
+    runs_until = serializers.DateTimeField(
+        allow_null=True,
+        help_text="While running: when it stops on its own (idle, or the host's plan ending). The"
+        " same value syncs with the mission.",
     )
     players = serializers.IntegerField(help_text="Active members, the host included.")
     seats = serializers.IntegerField(

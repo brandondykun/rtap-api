@@ -60,10 +60,9 @@ def test_invite_errors():
     assert code(member.public_id) == (400, "already_member")
     assert invite(client, mission, other.public_id).status_code == 201
     assert code(other.public_id) == (400, "already_invited")
-    SiteSettings(max_mission_seats=2).save()
-    third = make_user("3@x.com")
-    # owner + member + 1 pending invite already exceeds 2 seats
-    assert code(third.public_id) == (400, "mission_full")
+    SiteSettings(squad_seats=2).save()
+    # Invites hold no seats: a mission already at its 2 seats can still invite.
+    assert invite(client, mission, make_user("3@x.com").public_id).status_code == 201
 
 
 def test_departing_member_can_be_reinvited():

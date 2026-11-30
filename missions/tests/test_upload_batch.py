@@ -273,6 +273,7 @@ def test_set_aside_reason_is_an_enum():
         "mission_deleted",
         "linked_row_deleted",
         "edited_while_lapsed",
+        "mission_not_running",
     }
     schemas = SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
     ref = schemas["SetAside"]["properties"]["reason"]

@@ -61,6 +61,7 @@ ACCESS_ENDED = frozenset(
         protocol.SESSION_REVOKED,
         protocol.NOT_A_MEMBER,
         protocol.SUBSCRIPTION_REQUIRED,
+        protocol.MISSION_NOT_RUNNING,
     }
 )
 

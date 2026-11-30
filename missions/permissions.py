@@ -2,17 +2,15 @@ from rest_framework.permissions import BasePermission
 
 from core.exceptions import ApiError
 from core.site_settings import get_site_settings
-from subscriptions.entitlements import require_can_join
 
 
 class CanShare(BasePermission):
-    """Sharing (invite create/accept) is available: the site-wide switch is on (403
-    sharing_disabled) and the user has an active subscription (403 subscription_required)."""
+    """Sharing (invites and join requests) is switched on site-wide (403 sharing_disabled).
+    No subscription is needed: only the host pays, which starting the mission checks."""
 
     def has_permission(self, request, view):
         if not get_site_settings().sharing_enabled:
             raise ApiError("sharing_disabled", "Sharing is currently unavailable.", 403)
-        require_can_join(request.user)
         return True
 
 

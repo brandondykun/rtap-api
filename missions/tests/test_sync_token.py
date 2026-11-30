@@ -25,9 +25,17 @@ def _decode(token, audience="rtap-sync"):
 
 
 @override_settings(POWERSYNC_URL="https://sync.example.com")
-def test_refused_without_subscription():
+def test_a_free_user_gets_a_pass():
     response = client_for(make_user("a@x.com", subscribed=False)).post(URL)
-    assert (response.status_code, response.json()["code"]) == (403, "subscription_required")
+    assert response.status_code == 200
+    claims = _decode(response.json()["token"])
+    assert claims["exp"] - claims["iat"] == 300
+
+
+@override_settings(POWERSYNC_URL="https://sync.example.com")
+def test_an_unconfirmed_user_gets_none():
+    response = client_for(make_user("a@x.com", confirmed=False)).post(URL)
+    assert response.status_code == 403
 
 
 @override_settings(POWERSYNC_URL="")
@@ -50,16 +58,6 @@ def test_token_claims():
     assert claims["exp"] - claims["iat"] == 300
     assert jwt.get_unverified_header(body["token"])["kid"] == keys.signing_key()[0]
     assert datetime.fromisoformat(body["expires_at"]).timestamp() == claims["exp"]
-
-
-@override_settings(POWERSYNC_URL="https://sync.example.com")
-def test_exp_capped_at_subscription():
-    user = make_user("a@x.com", subscribed=False)
-    subscription = subscribe(user, minutes=2)
-    response = client_for(user).post(URL)
-    claims = _decode(response.json()["token"])
-    assert claims["exp"] == int(subscription.expires_at.timestamp())
-    assert claims["exp"] - claims["iat"] < 300
 
 
 @override_settings(POWERSYNC_URL="https://sync.example.com")

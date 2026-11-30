@@ -27,7 +27,8 @@ def make_idle(mission: Mission) -> None:
     if mission.started_at is None or mission.ended_at is not None:
         return
     mission.last_activity_at = timezone.now() - entitlements.idle_after() - timedelta(minutes=1)
-    mission.save(update_fields=["last_activity_at"])
+    mission.runs_until = entitlements.compute_runs_until(mission)
+    mission.save(update_fields=["last_activity_at", "runs_until"])
 
 
 def fill_seats(mission: Mission, players: int) -> None:

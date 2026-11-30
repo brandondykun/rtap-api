@@ -23,7 +23,7 @@ accepted as-is; no extra setting or static keys needed) and accepts only audienc
 ## Verify
 
 ```bash
-# Access token of a subscribed user who is a member of at least one mission:
+# Access token of a confirmed user who is a member of at least one mission:
 ACCESS=...
 SYNC=$(curl -s -X POST -H "Authorization: Bearer $ACCESS" localhost:8080/api/v1/sync/token/ \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
@@ -34,7 +34,7 @@ curl -sN --max-time 5 -X POST localhost:8090/sync/stream \
 
 The reply is newline-delimited JSON: a `checkpoint` with a `my_missions` bucket per mission, `data` lines whose
 `object_type` is `synced_missions` / `synced_map_items` / `synced_overlays` / `synced_map_item_overlays` / `synced_mission_events`, then
-`checkpoint_complete`. Locally `POST /api/v1/subscriptions/test/` turns a test subscription on (`DELETE` turns it off).
+`checkpoint_complete`.
 
 ## Mission events
 
