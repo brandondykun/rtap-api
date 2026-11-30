@@ -14,6 +14,8 @@ MIN_MISSION_SEATS = 2
 DEFAULT_DELETED_IDS_RETENTION_DAYS = 365
 MIN_DELETED_IDS_RETENTION_DAYS = 180
 DEFAULT_EVENT_RETENTION_DAYS = 30
+# Players per mission, the host included, on each tier (Subscription.Plan), smallest first.
+DEFAULT_TIER_SEATS = {"squad": 9, "platoon": 30, "company": 120, "battalion": 300}
 MIN_EVENT_RETENTION_DAYS = 7
 
 # The rate strings DRF's SimpleRateThrottle parses: "<count>/<period>" (it reads the first letter).
@@ -43,6 +45,27 @@ class SiteSettings(models.Model):
     )
     max_mission_seats = models.PositiveIntegerField(
         default=50, help_text="Members plus pending invites per mission. At least 2."
+    )
+    # The pre-deploy migration runs while the old code, which doesn't know the columns, serves.
+    squad_seats = models.PositiveIntegerField(
+        default=DEFAULT_TIER_SEATS["squad"],
+        db_default=DEFAULT_TIER_SEATS["squad"],
+        help_text="Players per mission on Squad, the host included.",
+    )
+    platoon_seats = models.PositiveIntegerField(
+        default=DEFAULT_TIER_SEATS["platoon"],
+        db_default=DEFAULT_TIER_SEATS["platoon"],
+        help_text="Players per mission on Platoon, the host included.",
+    )
+    company_seats = models.PositiveIntegerField(
+        default=DEFAULT_TIER_SEATS["company"],
+        db_default=DEFAULT_TIER_SEATS["company"],
+        help_text="Players per mission on Company, the host included.",
+    )
+    battalion_seats = models.PositiveIntegerField(
+        default=DEFAULT_TIER_SEATS["battalion"],
+        db_default=DEFAULT_TIER_SEATS["battalion"],
+        help_text="Players per mission on Battalion, the host included.",
     )
     max_upload_operations = models.PositiveIntegerField(
         default=DEFAULT_MAX_UPLOAD_OPERATIONS,
@@ -96,6 +119,12 @@ class SiteSettings(models.Model):
         errors = {}
         if self.max_mission_seats < MIN_MISSION_SEATS:
             errors["max_mission_seats"] = f"At least {MIN_MISSION_SEATS}."
+        tiers = list(DEFAULT_TIER_SEATS)
+        for smaller, larger in zip(tiers, tiers[1:], strict=False):
+            if getattr(self, f"{larger}_seats") <= getattr(self, f"{smaller}_seats"):
+                errors[f"{larger}_seats"] = f"More than {smaller.title()}."
+        if self.squad_seats < MIN_MISSION_SEATS:
+            errors["squad_seats"] = f"At least {MIN_MISSION_SEATS}."
         if self.max_upload_operations < DEFAULT_MAX_UPLOAD_OPERATIONS:
             errors["max_upload_operations"] = f"At least {DEFAULT_MAX_UPLOAD_OPERATIONS:,}."
         if self.max_upload_bytes < DEFAULT_MAX_UPLOAD_BYTES:

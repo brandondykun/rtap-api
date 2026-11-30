@@ -95,3 +95,15 @@ def test_endpoint_is_setting():
     body = client_for(make_user("a@x.com")).post(URL).json()
     assert body["endpoint"] == "https://sync.example.com"
     assert datetime.fromisoformat(body["expires_at"]) <= timezone.now() + timedelta(minutes=5)
+
+
+@override_settings(POWERSYNC_URL="https://sync.example.com")
+def test_lifetime_subscription_gets_the_usual_short_pass():
+    user = make_user("life@x.com", subscribed=False)
+    lifetime = subscribe(user)
+    lifetime.expires_at = None
+    lifetime.save()
+    response = client_for(user).post(URL)
+    assert response.status_code == 200
+    expires = datetime.fromisoformat(response.json()["expires_at"])
+    assert expires <= timezone.now() + timedelta(minutes=5)

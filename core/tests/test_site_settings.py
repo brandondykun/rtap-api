@@ -72,3 +72,21 @@ def test_throttle_rate_from_settings(auth_client, db):
     resp = auth_client.get(url)
     assert resp.status_code == 429
     assert resp.json()["code"] == "throttled"
+
+
+def test_tier_seats_defaults(db):
+    site = get_site_settings()
+    seats = [site.squad_seats, site.platoon_seats, site.company_seats, site.battalion_seats]
+    assert seats == [9, 30, 120, 300]
+
+
+def test_tier_seats_must_grow(db):
+    with pytest.raises(ValidationError) as exc:
+        SiteSettings(platoon_seats=9).full_clean()
+    assert "platoon_seats" in exc.value.message_dict
+
+
+def test_squad_seats_minimum(db):
+    with pytest.raises(ValidationError) as exc:
+        SiteSettings(squad_seats=1).full_clean()
+    assert "squad_seats" in exc.value.message_dict

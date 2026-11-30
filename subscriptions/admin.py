@@ -1,14 +1,41 @@
-"""Admin for subscriptions. Staff grant or end subscriptions here (source "admin")."""
+"""Admin for subscriptions. Staff give free access here (source "admin"): any tier, from one
+month to for good, or a free Op Pass."""
 
-from django.contrib import admin
+import calendar
+from datetime import datetime
+
+from django import forms
+from django.contrib import admin, messages
 from django.db.models import Q
 from django.utils import timezone
-from unfold.decorators import display
+from unfold.decorators import action, display
+from unfold.widgets import UnfoldAdminSelectWidget
 
 from accounts.admin import YesNoFilter
 from core.admin import BaseAdmin
 
 from .models import Subscription
+
+LIFETIME = "lifetime"
+LENGTHS = [
+    ("1", "1 month"),
+    ("3", "3 months"),
+    ("6", "6 months"),
+    ("12", "12 months"),
+    (LIFETIME, "Lifetime (never ends)"),
+]
+
+
+def add_months(when: datetime, months: int) -> datetime:
+    """The same day and time `months` later, on the month's last day when it is shorter."""
+    month_index = when.month - 1 + months
+    year, month = when.year + month_index // 12, month_index % 12 + 1
+    day = min(when.day, calendar.monthrange(year, month)[1])
+    return when.replace(year=year, month=month, day=day)
+
+
+def is_active(sub: Subscription, now: datetime) -> bool:
+    return sub.starts_at <= now and (sub.expires_at is None or now < sub.expires_at)
 
 
 class ActiveFilter(YesNoFilter):
@@ -17,7 +44,36 @@ class ActiveFilter(YesNoFilter):
 
     def yes_q(self):
         now = timezone.now()
-        return Q(starts_at__lte=now, expires_at__gt=now)
+        return Q(starts_at__lte=now) & (Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+
+
+class GrantForm(forms.ModelForm):
+    """Adding a row: who, which tier, and how long. It starts now."""
+
+    length = forms.ChoiceField(
+        choices=LENGTHS,
+        initial="1",
+        widget=UnfoldAdminSelectWidget,
+        help_text="From now. Ignored for an Op Pass, whose clock starts when it is used.",
+    )
+
+    class Meta:
+        model = Subscription
+        fields = ("user", "plan", "kind", "length", "note")
+
+    def save(self, commit=True):
+        grant = super().save(commit=False)
+        now = timezone.now()
+        grant.source = Subscription.Source.ADMIN
+        grant.starts_at = now
+        length = self.cleaned_data["length"]
+        if grant.kind == Subscription.Kind.OP_PASS or length == LIFETIME:
+            grant.expires_at = None
+        else:
+            grant.expires_at = add_months(now, int(length))
+        if commit:
+            grant.save()
+        return grant
 
 
 @admin.register(Subscription)
@@ -26,17 +82,38 @@ class SubscriptionAdmin(BaseAdmin):
         "user_email",
         "user_public_id",
         "plan",
+        "kind",
         "source",
         "starts_at",
         "expires_at",
         "active",
     )
-    list_filter = ("source", ActiveFilter)
+    list_filter = ("plan", "kind", "source", ActiveFilter)
     search_fields = ("user__email", "user__public_id")
     search_help_text = "User email or public ID"
-    ordering = ("-expires_at",)
+    ordering = ("-created_at",)
     list_select_related = ("user",)
     autocomplete_fields = ("user",)
+    actions = ("end_now_selected",)
+
+    def get_form(self, request, obj=None, **kwargs):
+        if obj is None:
+            kwargs["form"] = GrantForm
+        return super().get_form(request, obj, **kwargs)
+
+    def get_fields(self, request, obj=None):
+        if obj is None:
+            return GrantForm.Meta.fields
+        return super().get_fields(request, obj)
+
+    @action(description="End selected now", permissions=["change"])
+    def end_now_selected(self, request, queryset):
+        now = timezone.now()
+        ended = queryset.filter(kind=Subscription.Kind.SUBSCRIPTION, starts_at__lte=now).filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=now)
+        )
+        count = ended.update(expires_at=now)
+        self.message_user(request, f"Ended {count} subscription(s).", messages.SUCCESS)
 
     @display(description="User", ordering="user__email")
     def user_email(self, obj):
@@ -48,4 +125,4 @@ class SubscriptionAdmin(BaseAdmin):
 
     @display(description="Active", boolean=True)
     def active(self, obj):
-        return obj.starts_at <= timezone.now() < obj.expires_at
+        return is_active(obj, timezone.now())

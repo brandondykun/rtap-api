@@ -43,3 +43,20 @@ def test_require_subscription_raises_403(user):
         require_subscription(user)
     assert e.value.status_code == 403
     assert e.value.get_codes() == "subscription_required"
+
+
+def test_lifetime_is_active_and_wins(user):
+    subscribe(user, minutes=60)
+    lifetime = subscribe(user)
+    lifetime.expires_at = None
+    lifetime.save()
+    assert active_subscription(user) == lifetime
+
+
+def test_op_pass_is_not_a_subscription(user):
+    from subscriptions.models import Subscription
+
+    Subscription.objects.create(
+        user=user, kind="op_pass", starts_at=timezone.now(), expires_at=None
+    )
+    assert active_subscription(user) is None

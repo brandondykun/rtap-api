@@ -101,3 +101,9 @@ def test_decision_raises_its_code():
         entitlements.Decision(False, "nope", "Not allowed.").raise_if_refused()
     _refused_with(exc, "nope")
     entitlements.ALLOWED.raise_if_refused()
+
+
+def test_tier_seats_come_from_site_settings():
+    SiteSettings(platoon_seats=40).save()
+    assert entitlements.tier_seats("squad") == 9
+    assert entitlements.tier_seats("platoon") == 40

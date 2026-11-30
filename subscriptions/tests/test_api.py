@@ -19,9 +19,10 @@ def test_me_subscription_active(auth_client, user):
     sub = subscribe(user)
     body = auth_client.get(reverse("me")).json()
     assert body["subscription"] == {
-        "plan": "team",
+        "plan": "squad",
         "source": "admin",
         "expires_at": sub.expires_at.isoformat().replace("+00:00", "Z"),
+        "seats": 9,
     }
 
 
@@ -108,3 +109,80 @@ def test_me_subscription_ended_at_is_the_latest_ended(auth_client, user):
     later = subscribe(user, starts_at=now - timedelta(days=2), minutes=60)
     subscribe(user, starts_at=now - timedelta(minutes=5))  # running: hasn't ended
     assert auth_client.get(reverse("me")).json()["subscription_ended_at"] == _z(later.expires_at)
+
+
+# Tiers, lifetime grants and Op Passes
+
+
+def test_me_lifetime_subscription_has_no_end(auth_client, user):
+    Subscription.objects.create(
+        user=user, plan="company", starts_at=timezone.now(), expires_at=None
+    )
+    body = auth_client.get(reverse("me")).json()["subscription"]
+    assert body["plan"] == "company"
+    assert body["expires_at"] is None
+    assert body["seats"] == 120
+
+
+def test_me_lists_op_passes_but_they_are_not_a_subscription(auth_client, user):
+    Subscription.objects.create(
+        user=user, plan="platoon", kind="op_pass", starts_at=timezone.now(), expires_at=None
+    )
+    body = auth_client.get(reverse("me")).json()
+    assert body["subscription"] is None
+    assert [(p["plan"], p["seats"]) for p in body["op_passes"]] == [("platoon", 30)]
+
+
+@grants_on
+def test_test_grant_defaults_to_battalion(auth_client):
+    resp = auth_client.post(reverse("subscription-test"))
+    assert resp.json()["plan"] == "battalion"
+    assert resp.json()["seats"] == 300
+
+
+@grants_on
+def test_test_grant_on_another_plan_replaces_it(auth_client, user):
+    auth_client.post(reverse("subscription-test"), {"plan": "squad"}, format="json")
+    resp = auth_client.post(reverse("subscription-test"), {"plan": "platoon"}, format="json")
+    assert resp.status_code == 201
+    assert auth_client.get(reverse("me")).json()["subscription"]["plan"] == "platoon"
+    now = timezone.now()
+    assert Subscription.objects.filter(user=user, expires_at__gt=now).count() == 1
+
+
+@grants_on
+def test_test_grant_with_minutes_lapses(auth_client, user):
+    resp = auth_client.post(reverse("subscription-test"), {"minutes": 1}, format="json")
+    assert resp.status_code == 201
+    sub = Subscription.objects.get(user=user)
+    assert sub.expires_at - sub.starts_at == timedelta(minutes=1)
+
+
+@grants_on
+def test_test_grant_rejects_an_unknown_plan(auth_client):
+    resp = auth_client.post(reverse("subscription-test"), {"plan": "team"}, format="json")
+    assert resp.status_code == 400
+
+
+@grants_on
+def test_turning_off_ends_a_dev_grant_with_no_end(auth_client, user):
+    Subscription.objects.create(user=user, source="dev", starts_at=timezone.now(), expires_at=None)
+    auth_client.delete(reverse("subscription-test"))
+    assert auth_client.get(reverse("me")).json()["subscription"] is None
+
+
+@grants_on
+def test_test_pass_add_and_remove(auth_client, user):
+    resp = auth_client.post(reverse("subscription-test-pass"), {"plan": "company"}, format="json")
+    assert resp.status_code == 201
+    assert resp.json()["seats"] == 120
+    admin_pass = Subscription.objects.create(
+        user=user, plan="squad", kind="op_pass", starts_at=timezone.now()
+    )
+    assert auth_client.delete(reverse("subscription-test-pass")).status_code == 204
+    assert list(Subscription.objects.filter(user=user)) == [admin_pass]
+
+
+@override_settings(SUBSCRIPTION_TEST_GRANTS=False)
+def test_test_pass_off_404(auth_client):
+    assert auth_client.post(reverse("subscription-test-pass")).status_code == 404

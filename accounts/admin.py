@@ -154,8 +154,8 @@ class SubscriptionInline(TabularInline):
     model = Subscription
     tab = True
     verbose_name_plural = "Subscriptions"
-    fields = ("plan", "source", "starts_at", "expires_at", "note")
-    ordering = ("-expires_at",)
+    fields = ("plan", "kind", "source", "starts_at", "expires_at", "note")
+    ordering = ("-created_at",)
     extra = 0
     per_page = 20
 

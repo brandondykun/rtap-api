@@ -54,8 +54,9 @@ def require_can_join(user) -> None:
     _subscribed(user).raise_if_refused()
 
 
-def sync_pass_until(user) -> datetime:
-    """The latest a sync pass may last; raises 403 subscription_required when none is allowed."""
+def sync_pass_until(user) -> datetime | None:
+    """The latest a sync pass may last (None: no limit beyond the pass's own few minutes);
+    raises 403 subscription_required when none is allowed."""
     return _require_subscription(user).expires_at
 
 
@@ -80,6 +81,11 @@ def can_share_live(user, mission: Mission) -> Decision:
 def events_cutoff(user, mission: Mission) -> datetime | None:
     """Events received before this are visible in the mission's feed; None means no limit."""
     return history_cutoff(user)
+
+
+def tier_seats(plan: str) -> int:
+    """How many players (the host included) a mission on this tier may have."""
+    return getattr(get_site_settings(), f"{plan}_seats")
 
 
 def seat_cap(mission: Mission) -> int:
