@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from missions.models import Mission
 from missions.sharing import start_mission
-from missions.tests.conftest import make_mission, make_user
+from missions.tests.conftest import client_for, make_mission, make_user
 from subscriptions import entitlements, store, store_fixtures
 from subscriptions import revenuecat as revenuecat_api
 from subscriptions.access import active_subscription
@@ -330,11 +330,9 @@ def test_replay_command_is_local_only(buyer):
         call_command("replay_store_event", "squad_purchase", "--user", buyer.email)
 
 
-def test_replay_command_resyncs_from_revenuecat(revenuecat, buyer, monkeypatch):
-    from subscriptions.management.commands import replay_store_event
-
+def test_replay_command_resyncs_from_revenuecat(revenuecat, buyer):
     _, subscriber = store_fixtures.load("squad_purchase", user=buyer.public_id)
-    monkeypatch.setattr(replay_store_event, "fetch_subscriber", lambda _id: subscriber)
+    revenuecat.customers[buyer.public_id] = subscriber
     call_command("replay_store_event", "--resync", "--user", buyer.email, stdout=StringIO())
     assert active_subscription(buyer).plan == "squad"
 
@@ -403,3 +401,51 @@ def test_fetch_subscriber_reports_a_bad_answer(monkeypatch):
     monkeypatch.setattr(revenuecat_api, "urlopen", lambda request, timeout: _Response(b"[]"))
     with pytest.raises(RevenueCatError, match="no subscriber"):
         revenuecat_api.fetch_subscriber("ABC")
+
+
+REFRESH = "/api/v1/subscriptions/refresh/"
+
+
+@override_settings(REVENUECAT_API_KEY="sk_test")
+def test_refresh_mirrors_my_purchases_and_answers_the_profile(revenuecat, buyer):
+    _, subscriber = store_fixtures.load("squad_purchase", user=buyer.public_id)
+    revenuecat.customers[buyer.public_id] = subscriber
+    resp = client_for(buyer).post(REFRESH)
+    assert resp.status_code == 200
+    assert resp.json()["subscription"]["plan"] == "squad"
+    assert resp.json()["subscription"]["source"] == "app_store"
+    assert revenuecat.asked == [buyer.public_id]
+
+
+@override_settings(REVENUECAT_API_KEY="")
+def test_refresh_without_purchases_set_up_is_503(buyer):
+    resp = client_for(buyer).post(REFRESH)
+    assert resp.status_code == 503 and resp.json()["code"] == "purchases_unavailable"
+
+
+@override_settings(REVENUECAT_API_KEY="sk_test")
+def test_refresh_when_revenuecat_is_down_is_503(revenuecat, buyer):
+    resp = client_for(buyer).post(REFRESH)
+    assert resp.status_code == 503 and resp.json()["code"] == "store_unavailable"
+
+
+def test_refresh_needs_sign_in(api_client):
+    assert api_client.post(REFRESH).status_code == 401
+
+
+def _test_store_customer(user):
+    _, subscriber = store_fixtures.load("squad_purchase", user=user.public_id)
+    subscriber["subscriptions"]["rtap.squad.monthly"]["store"] = "test_store"
+    return subscriber
+
+
+@override_settings(SUBSCRIPTION_TEST_GRANTS=True)
+def test_test_store_purchases_count_in_development(buyer):
+    store.sync_customer(buyer, _test_store_customer(buyer))
+    assert active_subscription(buyer).source == "test_store"
+
+
+@override_settings(SUBSCRIPTION_TEST_GRANTS=False)
+def test_test_store_purchases_never_count_in_production(buyer):
+    store.sync_customer(buyer, _test_store_customer(buyer))
+    assert active_subscription(buyer) is None

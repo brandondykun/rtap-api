@@ -30,6 +30,7 @@ class Subscription(models.Model):
         DEV = "dev", "Dev test grant"
         APP_STORE = "app_store", "App Store"
         PLAY_STORE = "play_store", "Google Play"
+        TEST_STORE = "test_store", "RevenueCat Test Store"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -105,7 +106,11 @@ class Subscription(models.Model):
         return self.source in STORE_SOURCES
 
 
-STORE_SOURCES = (Subscription.Source.APP_STORE, Subscription.Source.PLAY_STORE)
+STORE_SOURCES = (
+    Subscription.Source.APP_STORE,
+    Subscription.Source.PLAY_STORE,
+    Subscription.Source.TEST_STORE,
+)
 
 
 class StoreEvent(models.Model):

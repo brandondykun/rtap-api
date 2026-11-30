@@ -111,6 +111,7 @@ class SiteSettings(models.Model):
     )
     rate_sync_upload = rate_field("600/min")
     rate_user_lookup = rate_field("30/min")
+    rate_purchase_refresh = rate_field("60/hour")
     rate_auth_login = rate_field("10/min")
     rate_auth_register = rate_field("10/hour")
     rate_auth_code = rate_field("10/min")

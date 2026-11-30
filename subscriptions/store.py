@@ -17,6 +17,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -60,6 +61,16 @@ SOURCES = {
     "mac_app_store": Subscription.Source.APP_STORE,
     "play_store": Subscription.Source.PLAY_STORE,
 }
+# RevenueCat's Test Store (purchases on a development build, no real store): only where test
+# grants are on, so a Test Store purchase never gives access in production.
+TEST_STORE = "test_store"
+
+
+def _source(store: str):
+    if store == TEST_STORE:
+        return Subscription.Source.TEST_STORE if settings.SUBSCRIPTION_TEST_GRANTS else None
+    return SOURCES.get(store)
+
 
 REFUND = "CUSTOMER_SUPPORT"
 
@@ -91,7 +102,7 @@ def _note(entry: dict) -> str:
 def _sync_subscription(user, key: str, entry: dict) -> str | None:
     plan_id = entry.get("product_plan_identifier")
     product_id = f"{key}:{plan_id}" if plan_id else key
-    sold, source = product(product_id), SOURCES.get(entry.get("store", ""))
+    sold, source = product(product_id), _source(entry.get("store", ""))
     starts_at = _when(entry.get("purchase_date"))
     if sold is None or sold.kind != Kind.SUBSCRIPTION or source is None or starts_at is None:
         logger.warning("Store subscription %s (%s) not mirrored", product_id, entry.get("store"))
@@ -129,7 +140,7 @@ def _sync_passes(user, key: str, entries) -> list[str]:
         return []
     refs = []
     for entry in entries if isinstance(entries, list) else []:
-        source = SOURCES.get(entry.get("store", ""))
+        source = _source(entry.get("store", ""))
         bought_at = _when(entry.get("purchase_date"))
         if not entry.get("id") or source is None or bought_at is None:
             continue
@@ -169,6 +180,11 @@ def sync_customer(user, subscriber: dict, now: datetime | None = None) -> None:
         )
         for row in gone:
             _end_now(row, now)
+
+
+def refresh_customer(user) -> None:
+    """Fetch the user's purchases from RevenueCat and mirror them (raises RevenueCatError)."""
+    sync_customer(user, fetch_subscriber(user.public_id))
 
 
 def _customer_ids(event: dict) -> set[str]:

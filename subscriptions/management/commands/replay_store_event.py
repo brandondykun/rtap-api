@@ -9,8 +9,10 @@ python manage.py replay_store_event --resync --user me@example.com   # fetch fro
 A fixture's dates are moved so the event happens now, and the customer record comes from the
 fixture instead of RevenueCat (local development only). Each fixture is the customer's whole
 purchase state, so a replay replaces what earlier replays gave: op_pass_purchase after
-squad_purchase leaves only the pass. Use dev_grant for a subscription alongside. --resync instead fetches the user's real
-customer record and mirrors it: useful anywhere, e.g. after fixing a missing API key.
+squad_purchase leaves only the pass. Use dev_grant for a subscription alongside.
+
+--resync instead fetches the user's real customer record and mirrors it: useful anywhere, e.g.
+after fixing a missing API key.
 """
 
 from django.conf import settings
@@ -19,8 +21,8 @@ from django.core.management.base import BaseCommand, CommandError
 from accounts.models import User
 from subscriptions import store_fixtures
 from subscriptions.models import STORE_SOURCES, Subscription
-from subscriptions.revenuecat import RevenueCatError, fetch_subscriber
-from subscriptions.store import process_event, sync_customer
+from subscriptions.revenuecat import RevenueCatError
+from subscriptions.store import process_event, refresh_customer
 
 
 class Command(BaseCommand):
@@ -42,7 +44,7 @@ class Command(BaseCommand):
         account = self._user(user)
         if resync:
             try:
-                sync_customer(account, fetch_subscriber(account.public_id))
+                refresh_customer(account)
             except RevenueCatError as error:
                 raise CommandError(str(error)) from error
             self._report(account)
