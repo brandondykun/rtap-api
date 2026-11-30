@@ -28,6 +28,8 @@ class Subscription(models.Model):
     class Source(models.TextChoices):
         ADMIN = "admin", "Free grant (admin)"
         DEV = "dev", "Dev test grant"
+        APP_STORE = "app_store", "App Store"
+        PLAY_STORE = "play_store", "Google Play"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -54,15 +56,74 @@ class Subscription(models.Model):
         related_name="op_passes",
         help_text="Op Pass only: the mission it was used on. Set once, when the mission starts.",
     )
+    store_product_id = models.CharField(
+        max_length=200,
+        default="",
+        db_default="",
+        blank=True,
+        help_text="Store purchases: the product bought.",
+    )
+    store_ref = models.CharField(
+        max_length=200,
+        default="",
+        db_default="",
+        blank=True,
+        help_text=(
+            "Store purchases: which RevenueCat purchase this row mirrors (sub:<product> or"
+            " pass:<purchase id>), unique per user."
+        ),
+    )
+    store_transaction_id = models.CharField(
+        max_length=200,
+        default="",
+        db_default="",
+        blank=True,
+        help_text="Store purchases: the store's transaction id.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     note = models.TextField(blank=True)
 
     class Meta:
         db_table = "subscriptions"
         indexes = [models.Index(fields=["user", "expires_at"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "store_ref"],
+                condition=~models.Q(store_ref=""),
+                name="subscriptions_unique_store_ref",
+            )
+        ]
 
     def __str__(self):
         name = f"{self.get_plan_display()} {self.get_kind_display()}"
         if self.expires_at is None:
             return f"{name}, no end"
         return f"{name} until {self.expires_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def from_store(self) -> bool:
+        return self.source in STORE_SOURCES
+
+
+STORE_SOURCES = (Subscription.Source.APP_STORE, Subscription.Source.PLAY_STORE)
+
+
+class StoreEvent(models.Model):
+    """A RevenueCat webhook event, kept as received. Its id makes processing idempotent: a
+    repeat delivery of a processed event changes nothing."""
+
+    id = models.CharField(primary_key=True, max_length=100)
+    type = models.CharField(max_length=60)
+    environment = models.CharField(max_length=20, blank=True)
+    app_user_id = models.CharField(max_length=200, blank=True)
+    payload = models.JSONField()
+    received_at = models.DateTimeField(auto_now_add=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True, help_text="Why the last try failed; empty once done.")
+
+    class Meta:
+        db_table = "store_events"
+        ordering = ["-received_at"]
+
+    def __str__(self):
+        return f"{self.type} {self.id}"

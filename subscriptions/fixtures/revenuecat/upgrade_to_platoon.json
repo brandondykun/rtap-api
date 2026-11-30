@@ -1,0 +1,64 @@
+{
+  "about": "Squad is upgraded to Platoon: Squad ends now, Platoon starts.",
+  "webhook": {
+    "api_version": "1.0",
+    "event": {
+      "id": "fixture-product_change",
+      "type": "PRODUCT_CHANGE",
+      "event_timestamp_ms": 1768089600000,
+      "app_id": "app_fixture",
+      "app_user_id": "$USER",
+      "original_app_user_id": "$USER",
+      "aliases": [
+        "$USER"
+      ],
+      "product_id": "rtap.squad.monthly",
+      "period_type": "NORMAL",
+      "environment": "SANDBOX",
+      "store": "APP_STORE",
+      "entitlement_ids": null,
+      "transaction_id": "1000000000000002",
+      "original_transaction_id": "1000000000000001",
+      "new_product_id": "rtap.platoon.monthly"
+    }
+  },
+  "subscriber": {
+    "original_app_user_id": "$USER",
+    "first_seen": "2026-01-01T00:00:00Z",
+    "entitlements": {},
+    "subscriptions": {
+      "rtap.squad.monthly": {
+        "purchase_date": "2026-01-01T00:00:00Z",
+        "original_purchase_date": "2026-01-01T00:00:00Z",
+        "expires_date": "2026-01-11T00:00:00Z",
+        "period_type": "normal",
+        "store": "app_store",
+        "is_sandbox": true,
+        "ownership_type": "PURCHASED",
+        "unsubscribe_detected_at": null,
+        "billing_issues_detected_at": null,
+        "grace_period_expires_date": null,
+        "refunded_at": "2026-01-11T00:00:00Z",
+        "auto_resume_date": null,
+        "store_transaction_id": "1000000000000001"
+      },
+      "rtap.platoon.monthly": {
+        "purchase_date": "2026-01-11T00:00:00Z",
+        "original_purchase_date": "2026-01-01T00:00:00Z",
+        "expires_date": "2026-02-10T00:00:00Z",
+        "period_type": "normal",
+        "store": "app_store",
+        "is_sandbox": true,
+        "ownership_type": "PURCHASED",
+        "unsubscribe_detected_at": null,
+        "billing_issues_detected_at": null,
+        "grace_period_expires_date": null,
+        "refunded_at": null,
+        "auto_resume_date": null,
+        "store_transaction_id": "1000000000000002"
+      }
+    },
+    "non_subscriptions": {},
+    "other_purchases": {}
+  }
+}

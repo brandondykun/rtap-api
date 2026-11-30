@@ -1,0 +1,23 @@
+{
+  "about": "RevenueCat's Send test event: names no account, changes nothing.",
+  "webhook": {
+    "api_version": "1.0",
+    "event": {
+      "id": "fixture-test",
+      "type": "TEST",
+      "event_timestamp_ms": 1767225600000,
+      "app_id": "app_fixture",
+      "app_user_id": "$RCAnonymousID:00000000000000000000000000000000",
+      "environment": "SANDBOX",
+      "store": "APP_STORE"
+    }
+  },
+  "subscriber": {
+    "original_app_user_id": "$USER",
+    "first_seen": "2026-01-01T00:00:00Z",
+    "entitlements": {},
+    "subscriptions": {},
+    "non_subscriptions": {},
+    "other_purchases": {}
+  }
+}

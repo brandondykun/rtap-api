@@ -57,6 +57,13 @@ services:
         value: "false"
       - key: SUBSCRIPTION_TEST_GRANTS
         value: "false"
+      # RevenueCat: the webhook's Authorization header value, and a secret API key (sk_...).
+      - key: REVENUECAT_WEBHOOK_AUTH
+        type: SECRET
+        scope: RUN_TIME
+      - key: REVENUECAT_API_KEY
+        type: SECRET
+        scope: RUN_TIME
       # The PowerSync service URL; empty means sync isn't offered (503 sync_unavailable).
       - key: POWERSYNC_URL
         value: ""

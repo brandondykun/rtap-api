@@ -15,7 +15,9 @@ from accounts.admin import YesNoFilter
 from core.admin import BaseAdmin
 from missions.sharing import host_cover_changed
 
-from .models import Subscription
+from .models import StoreEvent, Subscription
+from .revenuecat import RevenueCatError
+from .store import process_event
 
 LIFETIME = "lifetime"
 LENGTHS = [
@@ -97,6 +99,13 @@ class SubscriptionAdmin(BaseAdmin):
     autocomplete_fields = ("user",)
     actions = ("end_now_selected",)
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj is not None and obj.from_store:
+            # Mirrored from RevenueCat: the next event would overwrite a change made here.
+            return [f.name for f in Subscription._meta.fields]
+        return [*fields, "store_product_id", "store_ref", "store_transaction_id"]
+
     def get_form(self, request, obj=None, **kwargs):
         if obj is None:
             kwargs["form"] = GrantForm
@@ -131,3 +140,38 @@ class SubscriptionAdmin(BaseAdmin):
     @display(description="Active", boolean=True)
     def active(self, obj):
         return is_active(obj, timezone.now())
+
+
+@admin.register(StoreEvent)
+class StoreEventAdmin(BaseAdmin):
+    """RevenueCat webhook events as received. Read-only; "Process again" fetches the customers it
+    names once more (after fixing a missing API key, say)."""
+
+    list_display = ("received_at", "type", "environment", "app_user_id", "processed", "error")
+    list_filter = ("type", "environment")
+    search_fields = ("id", "app_user_id")
+    search_help_text = "Event id or RevenueCat app user id (the user's public ID)"
+    ordering = ("-received_at",)
+    actions = ("process_again",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @action(description="Process again", permissions=["view"])
+    def process_again(self, request, queryset):
+        done, failed = 0, 0
+        for event in queryset:
+            try:
+                process_event(event.payload, again=True)
+                done += 1
+            except RevenueCatError:
+                failed += 1
+        level = messages.WARNING if failed else messages.SUCCESS
+        self.message_user(request, f"Processed {done}; {failed} failed (see Error).", level)
+
+    @display(description="Processed", boolean=True)
+    def processed(self, obj):
+        return obj.processed_at is not None

@@ -1,0 +1,50 @@
+{
+  "about": "Renewal fails: billing grace for 16 days, sharing stays on.",
+  "webhook": {
+    "api_version": "1.0",
+    "event": {
+      "id": "fixture-billing_issue",
+      "type": "BILLING_ISSUE",
+      "event_timestamp_ms": 1769817600000,
+      "app_id": "app_fixture",
+      "app_user_id": "$USER",
+      "original_app_user_id": "$USER",
+      "aliases": [
+        "$USER"
+      ],
+      "product_id": "rtap.squad.monthly",
+      "period_type": "NORMAL",
+      "environment": "SANDBOX",
+      "store": "APP_STORE",
+      "entitlement_ids": null,
+      "transaction_id": "1000000000000001",
+      "original_transaction_id": "1000000000000001",
+      "expiration_at_ms": 1769817600000,
+      "grace_period_expiration_at_ms": 1771200000000
+    }
+  },
+  "subscriber": {
+    "original_app_user_id": "$USER",
+    "first_seen": "2026-01-01T00:00:00Z",
+    "entitlements": {},
+    "subscriptions": {
+      "rtap.squad.monthly": {
+        "purchase_date": "2026-01-01T00:00:00Z",
+        "original_purchase_date": "2026-01-01T00:00:00Z",
+        "expires_date": "2026-01-31T00:00:00Z",
+        "period_type": "normal",
+        "store": "app_store",
+        "is_sandbox": true,
+        "ownership_type": "PURCHASED",
+        "unsubscribe_detected_at": null,
+        "billing_issues_detected_at": "2026-01-31T00:00:00Z",
+        "grace_period_expires_date": "2026-02-16T00:00:00Z",
+        "refunded_at": null,
+        "auto_resume_date": null,
+        "store_transaction_id": "1000000000000001"
+      }
+    },
+    "non_subscriptions": {},
+    "other_purchases": {}
+  }
+}
