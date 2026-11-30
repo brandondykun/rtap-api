@@ -122,6 +122,13 @@ def unused_passes(user):
     )
 
 
+def can_share_new_mission(user, at: datetime | None = None) -> bool:
+    """Whether the user may put a new mission on the server (share it, ready to start): they hold
+    something to start it with, an active subscription or an unused Op Pass. The app checks the
+    same before sharing; this keeps a free account from making server missions another way."""
+    return active_subscription(user, at) is not None or unused_passes(user).exists()
+
+
 def mission_seats(mission: Mission, at: datetime | None = None) -> int | None:
     """How many players the host's entitlement allows in this mission at `at`: the larger of
     their subscription's tier and the bound Op Pass's. None when neither covers it."""
