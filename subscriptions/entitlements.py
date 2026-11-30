@@ -3,21 +3,35 @@
 Each enforcement point (joining, the sync pass, uploads, live locations, the events feed and
 seat limits) asks this module, so the rules change here and nowhere else. Today every rule is
 "the user has an active subscription" and the seat cap is the site-wide setting.
+
+It also says whether a mission is running (`sharing_state`): started by its host, not ended,
+used in the last `idle_end_hours`, and covered by the host's subscription or the Op Pass bound
+to it. That is worked out each time it is read, so a lapse or an idle mission needs no job.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+
+from django.utils import timezone
 
 from core.exceptions import ApiError
 from core.site_settings import get_site_settings
 from missions.access import seats_used
-from missions.models import Mission
+from missions.models import Mission, MissionMember
 
 from .access import active_subscription, history_cutoff
 from .models import Subscription
 
 SUBSCRIPTION_REQUIRED = "subscription_required"
 SUBSCRIPTION_REQUIRED_DETAIL = "A subscription is needed to sync and share missions."
+
+# A mission's sharing state (sharing_state), in the order they are checked.
+NOT_STARTED = "not_started"
+ENDED = "ended"
+IDLE = "idle"
+LAPSED = "lapsed"
+RUNNING = "running"
+SHARING_STATES = (NOT_STARTED, ENDED, IDLE, LAPSED, RUNNING)
 
 
 @dataclass(frozen=True)
@@ -97,3 +111,67 @@ def require_free_seat(mission: Mission) -> None:
     """A new invite or join request needs a free seat (400 mission_full)."""
     if seats_used(mission) >= seat_cap(mission):
         raise ApiError("mission_full", "This mission has no free seats.", 400)
+
+
+def idle_after() -> timedelta:
+    """How long a running mission may go without an upload or live connection."""
+    return timedelta(hours=get_site_settings().idle_end_hours)
+
+
+def op_pass_length() -> timedelta:
+    return timedelta(hours=get_site_settings().op_pass_hours)
+
+
+def players(mission: Mission) -> int:
+    """Active members, the host included."""
+    return mission.members.filter(state=MissionMember.State.ACTIVE).count()
+
+
+def covering_pass(mission: Mission, at: datetime | None = None) -> Subscription | None:
+    """The Op Pass bound to this mission that is still running at `at`, or None."""
+    at = at or timezone.now()
+    return (
+        mission.op_passes.filter(kind=Subscription.Kind.OP_PASS, expires_at__gt=at)
+        .order_by("-expires_at")
+        .first()
+    )
+
+
+def unused_passes(user):
+    """The user's Op Passes not yet bound to a mission."""
+    return Subscription.objects.filter(
+        user=user, kind=Subscription.Kind.OP_PASS, mission__isnull=True, expires_at__isnull=True
+    )
+
+
+def mission_seats(mission: Mission, at: datetime | None = None) -> int | None:
+    """How many players the host's entitlement allows in this mission at `at`: the larger of
+    their subscription's tier and the bound Op Pass's. None when neither covers it."""
+    at = at or timezone.now()
+    seats = []
+    if mission.owner_id is not None:
+        subscription = active_subscription(mission.owner, at=at)
+        if subscription is not None:
+            seats.append(tier_seats(subscription.plan))
+    op_pass = covering_pass(mission, at)
+    if op_pass is not None:
+        seats.append(tier_seats(op_pass.plan))
+    return max(seats, default=None)
+
+
+def sharing_state(mission: Mission, at: datetime | None = None) -> str:
+    """Whether the mission is running, or why not."""
+    at = at or timezone.now()
+    if mission.started_at is None:
+        return NOT_STARTED
+    if mission.ended_at is not None:
+        return ENDED
+    if mission.last_activity_at is None or mission.last_activity_at <= at - idle_after():
+        return IDLE
+    if mission_seats(mission, at) is None:
+        return LAPSED
+    return RUNNING
+
+
+def is_running(mission: Mission, at: datetime | None = None) -> bool:
+    return sharing_state(mission, at) == RUNNING

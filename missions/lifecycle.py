@@ -48,7 +48,7 @@ def record_departure(
     return token
 
 
-def end_mission(mission: Mission, actor=None, *, occurred_at: int | None = None) -> None:
+def delete_mission(mission: Mission, actor=None, *, occurred_at: int | None = None) -> None:
     """Delete a mission for its owner (`actor`, default the owner; a User or a public ID).
 
     With no member rows besides the owner's (active or departing) it is hard deleted. Otherwise

@@ -32,6 +32,16 @@ def lock_live_mission_or_404(mission_id) -> Mission:
     return mission
 
 
+def lock_owned_mission_or_error(user: User, mission_id) -> Mission:
+    """Lock the mission for an owner-only change (inside a transaction): 404 when the user
+    can't see it, 403 `not_mission_owner` when they can but don't own it."""
+    visible_mission_or_404(user, mission_id)
+    mission = lock_live_mission_or_404(mission_id)
+    if not is_owner(user, mission):
+        raise ApiError("not_mission_owner", "Only the mission owner can do that.", 403)
+    return mission
+
+
 def active_membership(user: User, mission: Mission) -> MissionMember | None:
     return MissionMember.objects.filter(
         mission=mission, user=user, state=MissionMember.State.ACTIVE

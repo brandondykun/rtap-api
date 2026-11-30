@@ -10,6 +10,8 @@ from django.db import transaction
 
 from accounts.models import Session, TermsAcceptance, User
 from core.models import LegalDocument
+from missions.dev import PLACEHOLDER_DOMAIN
+from missions.models import Mission
 from subscriptions.models import Subscription
 
 DEFAULT_FILE = Path(settings.BASE_DIR) / ".dev-data" / "accounts.json"
@@ -66,7 +68,10 @@ class Command(BaseCommand):
             self._load(file)
 
     def _save(self, file: Path):
-        users = list(User.objects.order_by("date_joined"))
+        # Placeholder players (dev seat filling) are left out: reset_dev_data removes them.
+        users = list(
+            User.objects.exclude(email__endswith=f"@{PLACEHOLDER_DOMAIN}").order_by("date_joined")
+        )
         data = {
             "users": serializers.serialize("python", users, fields=USER_FIELDS),
             "subscriptions": serializers.serialize(
@@ -106,8 +111,13 @@ class Command(BaseCommand):
                 loaded.add(str(obj.object.pk))
             for key in ("subscriptions", "sessions"):
                 for obj in serializers.deserialize("python", data[key]):
-                    if str(obj.object.user_id) in loaded:
-                        obj.save()
+                    if str(obj.object.user_id) not in loaded:
+                        continue
+                    mission_id = getattr(obj.object, "mission_id", None)
+                    if mission_id and not Mission.objects.filter(pk=mission_id).exists():
+                        # A used Op Pass whose mission went with the wipe: kept, unlinked.
+                        obj.object.mission_id = None
+                    obj.save()
             missing_docs = 0
             for t in data["terms"]:
                 if t["user"] not in loaded:

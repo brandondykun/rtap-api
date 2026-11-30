@@ -3,6 +3,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from accounts.models import User
+from missions.dev import delete_all_placeholders
 from missions.models import DeletedRow, Mission, RefusedUpload, SetAsideOperation
 
 
@@ -10,6 +11,7 @@ class Command(BaseCommand):
     help = (
         "Local development only: deletes every mission and everything in them (items, overlays,"
         " members, invites, the change log), deleted-row ids, refused and set-aside uploads."
+        " Placeholder players (dev seat filling) go too."
         " Accounts, subscriptions, legal documents and site settings stay. --accounts also deletes"
         " every account that isn't staff. Phones that sync receive the deletions."
     )
@@ -36,6 +38,7 @@ class Command(BaseCommand):
             DeletedRow.objects.all().delete()
             RefusedUpload.objects.all().delete()
             SetAsideOperation.objects.all().delete()
+            delete_all_placeholders()
             if accounts:
                 people = User.objects.filter(is_staff=False)
                 users = people.count()

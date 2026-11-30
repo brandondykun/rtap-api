@@ -11,7 +11,7 @@ from django.utils import timezone
 from accounts.models import User
 from core.models import SiteSettings
 from missions import deleted_rows
-from missions.lifecycle import acknowledge_departure, end_mission
+from missions.lifecycle import acknowledge_departure, delete_mission
 from missions.models import (
     DeletedRow,
     MapItem,
@@ -82,7 +82,7 @@ def test_soft_deleted_mission_not_recorded():
     owner, member = make_user("o@x.com"), make_user("m@x.com")
     mission = make_mission(owner, members=[member])
     seed_item_with_links(owner, mission)
-    end_mission(mission)
+    delete_mission(mission)
     assert Mission.objects.filter(pk=mission.pk).exists()
     assert not DeletedRow.objects.exists()
 
@@ -185,7 +185,7 @@ def test_last_departure_ack_inserts_no_child_entries():
     owner, member = make_user("o@x.com"), make_user("m@x.com")
     mission = make_mission(owner, members=[member])
     seed_rows(mission, 10)
-    end_mission(mission)
+    delete_mission(mission)
     MissionDeparture.objects.update(at=timezone.now() - timedelta(days=31))
     with CaptureQueriesContext(connection) as captured:
         acknowledge_departure(member, mission.id)
@@ -221,7 +221,7 @@ def test_last_departure_ack_records_mission():
     owner, member = make_user("o@x.com"), make_user("m@x.com")
     mission = make_mission(owner, members=[member])
     seed_item_with_links(owner, mission)
-    end_mission(mission)
+    delete_mission(mission)
     MissionDeparture.objects.update(at=timezone.now() - timedelta(days=31))
     acknowledge_departure(member, mission.id)
     assert not Mission.objects.filter(pk=mission.pk).exists()

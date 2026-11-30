@@ -6,6 +6,9 @@ from django.utils import timezone
 from accounts.models import Session, TermsAcceptance, User
 from conftest import PASSWORD
 from core.models import LegalDocument
+from missions.dev import fill_seats
+from missions.models import Mission
+from missions.tests.conftest import make_mission
 from subscriptions.models import Subscription
 from subscriptions.tests.helpers import subscribe
 
@@ -91,3 +94,24 @@ def test_load_without_a_saved_file_says_to_save_first(tmp_path):
 def test_refuses_outside_local_development(tmp_path):
     with pytest.raises(CommandError, match="only runs in local development"):
         call_command("dev_accounts", "save", "--file", str(tmp_path / "a.json"))
+
+
+@dev
+def test_a_used_op_pass_comes_back_unlinked_and_placeholders_are_left_out(tmp_path, user):
+    file = tmp_path / "accounts.json"
+    mission = make_mission(user)
+    fill_seats(mission, 3)
+    Subscription.objects.create(
+        user=user,
+        kind=Subscription.Kind.OP_PASS,
+        starts_at=timezone.now(),
+        expires_at=timezone.now(),
+        mission=mission,
+    )
+    call_command("dev_accounts", "save", "--file", str(file))
+    Mission.objects.all().delete()
+    wipe()
+    call_command("dev_accounts", "load", "--file", str(file))
+    (op_pass,) = Subscription.objects.filter(user_id=user.pk, kind=Subscription.Kind.OP_PASS)
+    assert op_pass.mission_id is None
+    assert list(User.objects.values_list("pk", flat=True)) == [user.pk]

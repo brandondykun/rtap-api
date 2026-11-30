@@ -162,7 +162,7 @@ jobs:
         scope: RUN_TIME
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
-  # Daily: purge deleted accounts, then prune old deleted-row ids and old events.
+  # Daily: purge deleted accounts, prune old deleted-row ids and old events, end idle missions.
   - name: purge-deleted-accounts
     kind: SCHEDULED
     schedule:
@@ -173,7 +173,7 @@ jobs:
     github:
       repo: OWNER/rtap-api
       branch: main
-    run_command: sh -c "python manage.py purge_deleted_accounts; a=$?; python manage.py prune_deleted_rows; b=$?; python manage.py prune_events; c=$?; [ $a -eq 0 ] && [ $b -eq 0 ] && [ $c -eq 0 ]"
+    run_command: sh -c "python manage.py purge_deleted_accounts; a=$?; python manage.py prune_deleted_rows; b=$?; python manage.py prune_events; c=$?; python manage.py end_idle_missions; d=$?; [ $a -eq 0 ] && [ $b -eq 0 ] && [ $c -eq 0 ] && [ $d -eq 0 ]"
     envs:
       - key: DJANGO_SECRET_KEY
         type: SECRET

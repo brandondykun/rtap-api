@@ -4,24 +4,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
-from missions.access import is_owner, lock_live_mission_or_404, visible_mission_or_404
-from missions.models import Mission, new_join_code
+from missions.access import lock_owned_mission_or_error, visible_mission_or_404
+from missions.models import new_join_code
 from missions.serializers import JoinCodeSerializer, MissionSettingsSerializer
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
-
-
-def _owner_mission_or_error(user, mission_id) -> Mission:
-    """Lock the mission for an owner-only change: 404 when the user can't see it, 403
-    `not_mission_owner` when they can but don't own it."""
-    visible_mission_or_404(user, mission_id)
-    mission = lock_live_mission_or_404(mission_id)
-    if not is_owner(user, mission):
-        raise ApiError("not_mission_owner", "Only the mission owner can do that.", 403)
-    return mission
 
 
 class MissionSettingsView(APIView):
@@ -42,7 +31,7 @@ class MissionSettingsView(APIView):
         serializer = MissionSettingsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
-            mission = _owner_mission_or_error(request.user, mission_id)
+            mission = lock_owned_mission_or_error(request.user, mission_id)
             mission.members_can_invite = serializer.validated_data["members_can_invite"]
             mission.save(update_fields=["members_can_invite"])
         return Response(MissionSettingsSerializer(mission).data)
@@ -80,7 +69,7 @@ class JoinCodeResetView(APIView):
     )
     def post(self, request, mission_id):
         with transaction.atomic():
-            mission = _owner_mission_or_error(request.user, mission_id)
+            mission = lock_owned_mission_or_error(request.user, mission_id)
             mission.join_code = new_join_code()
             mission.save(update_fields=["join_code"])
         return Response(JoinCodeSerializer({"code": mission.join_code}).data)

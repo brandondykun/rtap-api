@@ -12,6 +12,7 @@ from accounts.tokens import decode
 from core.exceptions import ApiError
 from missions.access import active_membership
 from missions.models import Mission
+from missions.sharing import note_activity
 from subscriptions.entitlements import can_share_live
 
 from .protocol import NOT_A_MEMBER, SESSION_REVOKED, SUBSCRIPTION_REQUIRED, TOKEN_INVALID
@@ -70,4 +71,6 @@ def _may_share(user, mission_id) -> Refused | None:
         return Refused(NOT_A_MEMBER)
     if not can_share_live(user, mission).allowed:
         return Refused(SUBSCRIPTION_REQUIRED)
+    # An open live connection keeps a running mission from going idle (checked every 60 s).
+    note_activity([mission.pk])
     return None

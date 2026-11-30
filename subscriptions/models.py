@@ -9,7 +9,8 @@ class Subscription(models.Model):
 
     A subscription (kind "subscription") covers starts_at <= now < expires_at, or for good when
     expires_at is empty (a lifetime free grant). An Op Pass (kind "op_pass") is bought once and
-    covers a single mission; until it is used it has no expiry.
+    covers a single mission: the first time that mission is started the pass is bound to it
+    (`mission`) and its clock starts (starts_at, expires_at). Until then it has no expiry.
     """
 
     class Plan(models.TextChoices):
@@ -44,6 +45,14 @@ class Subscription(models.Model):
     starts_at = models.DateTimeField()
     expires_at = models.DateTimeField(
         null=True, blank=True, help_text="Empty: never ends (a lifetime grant, or an unused pass)."
+    )
+    mission = models.ForeignKey(
+        "missions.Mission",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="op_passes",
+        help_text="Op Pass only: the mission it was used on. Set once, when the mission starts.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     note = models.TextField(blank=True)

@@ -137,7 +137,9 @@ docker compose exec web python manage.py purge_deleted_accounts
 
 The same job then runs `prune_deleted_rows` (deleted-row ids older than the site setting
 `deleted_ids_retention_days`) and `prune_events` (mission events received more than the site
-setting `event_retention_days` ago, 30 by default, at least 7). Run them by hand the same way.
+setting `event_retention_days` ago, 30 by default, at least 7), then `end_idle_missions` (fills
+in when idle missions ended; an idle mission already stops running without it). Run them by hand
+the same way.
 
 ### Resetting dev data (local only)
 

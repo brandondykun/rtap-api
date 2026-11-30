@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 
-from missions.lifecycle import end_mission, remove_member
+from missions.lifecycle import delete_mission, remove_member
 from missions.models import (
     MapItem,
     MapItemOverlay,
@@ -232,7 +232,7 @@ def test_departing_member_gets_mission_departing():
 
     # Departing comes before "mission deleted".
     other = make_mission(owner, members=[member])
-    end_mission(other)
+    delete_mission(other)
     res = upload(client, [op("PUT", "overlays", uuid.uuid4(), overlay_data(other))])
     refused(res, "mission_departing", reason="mission_deleted")
 
@@ -274,7 +274,7 @@ def test_put_into_deleted_mission_set_aside():
     owner = make_user("o@x.com")
     mission = make_mission(owner)
     gone = make_mission(owner)
-    end_mission(gone)  # no other members: deleted for good
+    delete_mission(gone)  # no other members: deleted for good
     operations = [
         op("PUT", "map_items", uuid.uuid4(), item_data(gone)),
         op("PUT", "overlays", uuid.uuid4(), overlay_data(mission)),
@@ -732,7 +732,7 @@ def test_owner_other_device_child_delete_on_soft_deleted_mission_is_set_aside():
     mission = make_mission(owner, members=[member])
     item, other = make_item(mission), make_item(mission)
     remove_member(mission, MissionMember.objects.get(user=member), force=False)
-    end_mission(mission)
+    delete_mission(mission)
     mission.refresh_from_db()
     assert mission.deleted_at is not None
 

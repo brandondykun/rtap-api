@@ -26,5 +26,9 @@ class SubscriptionSerializer(_SeatsMixin, serializers.ModelSerializer):
 class OpPassSerializer(_SeatsMixin, serializers.ModelSerializer):
     class Meta:
         model = Subscription
-        fields = ["id", "plan", "source", "created_at", "seats"]
+        fields = ["id", "plan", "source", "created_at", "seats", "mission", "expires_at"]
         read_only_fields = fields
+        extra_kwargs = {
+            "mission": {"help_text": "The mission it was used on; empty while unused."},
+            "expires_at": {"help_text": "When it runs out; empty while unused."},
+        }

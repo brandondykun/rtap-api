@@ -45,7 +45,7 @@ class TestPassRequestSerializer(serializers.Serializer):
     )
 
 
-class _TestGrantView(APIView):
+class DevOnlyView(APIView):
     permission_classes = [IsAuthenticated, IsEmailConfirmed]
 
     def check_permissions(self, request):
@@ -65,7 +65,7 @@ def active_dev_grants(user, now):
     )
 
 
-class TestSubscriptionView(_TestGrantView):
+class TestSubscriptionView(DevOnlyView):
     @extend_schema(
         tags=["Account"],
         summary="Turn the test subscription on (development only)",
@@ -123,7 +123,7 @@ class TestSubscriptionView(_TestGrantView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class TestOpPassView(_TestGrantView):
+class TestOpPassView(DevOnlyView):
     @extend_schema(
         tags=["Account"],
         summary="Add a test Op Pass (development only)",

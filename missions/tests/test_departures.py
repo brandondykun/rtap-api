@@ -6,7 +6,7 @@ from django.core.management import call_command
 from django.utils import timezone
 
 from accounts.lifecycle import purge
-from missions.lifecycle import end_mission
+from missions.lifecycle import delete_mission
 from missions.models import MapItem, Mission, MissionDeparture, MissionInvite, MissionMember
 
 from .conftest import client_for, leave, make_mission, make_user, upload
@@ -36,12 +36,12 @@ def ack(user, mission):
     return client_for(user).post(f"/api/v1/departures/{mission.id}/ack/")
 
 
-def test_end_mission_with_members():
+def test_delete_mission_with_members():
     owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
     mission = make_mission(owner, members=[a, b])
     item = add_item(mission, owner.public_id)
     MissionInvite.objects.create(mission=mission, invited_user=make_user("i@x.com"), invited_by=a)
-    end_mission(mission)
+    delete_mission(mission)
     mission.refresh_from_db()
     assert mission.deleted_at is not None
     assert MapItem.objects.filter(pk=item.pk).exists()
@@ -56,33 +56,33 @@ def test_end_mission_with_members():
     assert [d["reason"] for d in departures] == ["mission_deleted"]
 
 
-def test_end_mission_alone():
+def test_delete_mission_alone():
     owner = make_user("o@x.com")
     mission = make_mission(owner)
     add_item(mission, owner.public_id)
-    end_mission(mission)
+    delete_mission(mission)
     assert not Mission.objects.filter(pk=mission.pk).exists()
     assert not MapItem.objects.exists()
 
 
-def test_end_mission_keeps_earlier_departure_reason():
+def test_delete_mission_keeps_earlier_departure_reason():
     owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
     mission = make_mission(owner, members=[a, b])
     MissionMember.objects.filter(user=a).update(
         state="departing", departure_reason="removed", departed_at=timezone.now()
     )
-    end_mission(mission)
+    delete_mission(mission)
     assert MissionMember.objects.get(user=a).departure_reason == "removed"
     assert MissionMember.objects.get(user=b).departure_reason == "mission_deleted"
 
 
-def test_end_mission_with_only_departing_member_soft_deletes():
+def test_delete_mission_with_only_departing_member_soft_deletes():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner, members=[a])
     MissionMember.objects.filter(user=a).update(
         state="departing", departure_reason="removed", departed_at=timezone.now()
     )
-    end_mission(mission)
+    delete_mission(mission)
     mission.refresh_from_db()
     assert mission.deleted_at is not None
     assert MissionMember.objects.filter(user=a).exists()
@@ -92,7 +92,7 @@ def test_last_ack_hard_deletes():
     owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
     mission = make_mission(owner, members=[a, b])
     add_item(mission, a.public_id)
-    end_mission(mission)
+    delete_mission(mission)
     assert ack(a, mission).status_code == 204
     assert Mission.objects.filter(pk=mission.pk).exists()
     assert ack(b, mission).status_code == 204
@@ -167,7 +167,7 @@ def test_purge_of_last_departing_member_hard_deletes_mission():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner, members=[a])
     add_item(mission, a.public_id)
-    end_mission(mission)
+    delete_mission(mission)
     assert Mission.objects.filter(pk=mission.pk).exists()
     assert purge(a) is True
     assert not Mission.objects.filter(pk=mission.pk).exists()
@@ -178,7 +178,7 @@ def test_purge_of_one_of_two_departing_members_keeps_mission():
     owner, a, b = make_user("o@x.com"), make_user("a@x.com"), make_user("b@x.com")
     mission = make_mission(owner, members=[a, b])
     item = add_item(mission, a.public_id)
-    end_mission(mission)
+    delete_mission(mission)
     assert purge(a) is True
     mission.refresh_from_db()
     assert mission.deleted_at is not None
@@ -251,7 +251,7 @@ def test_departures_list_includes_ended_with_pending_false():
     c = make_user("c@x.com")
     mission = make_mission(owner, members=[a, b, c])  # c keeps the mission alive after b's ack
     leave(a, mission)
-    end_mission(mission)
+    delete_mission(mission)
     (left,) = departures(a)
     assert (left["mission_id"], left["reason"], left["pending"]) == (str(mission.id), "left", False)
     assert left["mission_name"] == "Op"
@@ -319,7 +319,7 @@ def test_mission_departing_says_why(how, reason):
 def test_mission_departing_after_delete_says_mission_deleted():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner, members=[a])
-    end_mission(mission)
+    delete_mission(mission)
     body = upload_item(a, mission).json()
     assert body["data"]["reason"] == "mission_deleted"
     assert uuid.UUID(body["data"]["token"])
@@ -387,7 +387,7 @@ def test_prune_drops_old_records():
 def test_last_ack_keeps_deleted_mission_for_other_phones():
     owner, a = make_user("o@x.com"), make_user("a@x.com")
     mission = make_mission(owner, members=[a])
-    end_mission(mission)
+    delete_mission(mission)
     assert ack(a, mission).status_code == 204
     assert Mission.objects.filter(pk=mission.pk).exists()
     response = upload_item(a, mission)
@@ -402,7 +402,7 @@ def test_prune_hard_deletes_deleted_mission_after_records_age():
     old = make_mission(owner, members=[a])
     fresh = make_mission(owner, members=[b])
     for mission, user in ((old, a), (fresh, b)):
-        end_mission(mission)
+        delete_mission(mission)
         ack(user, mission)
     MissionDeparture.objects.filter(mission=old).update(at=timezone.now() - timedelta(days=31))
     call_command("prune_deleted_rows")
@@ -443,7 +443,7 @@ def test_remove_and_delete_make_distinct_tokens():
     removed = MissionMember.objects.get(mission=mission, user=a)
     assert removed.departure_token is not None
     assert MissionDeparture.objects.get(mission=mission, user=a).token == removed.departure_token
-    end_mission(mission)
+    delete_mission(mission)
     rows = MissionMember.objects.filter(mission=mission, user__in=[b, c])
     tokens = {r.departure_token for r in rows}
     assert len(tokens) == 2 and None not in tokens

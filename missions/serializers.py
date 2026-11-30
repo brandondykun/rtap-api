@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from accounts.identity import normalize_callsign
 from accounts.serializers import PublicUserSerializer
+from subscriptions.entitlements import SHARING_STATES
 
 from .models import MissionDeparture, MissionEvent, MissionInvite, MissionJoinRequest, MissionMember
 
@@ -109,6 +110,38 @@ class MissionSettingsSerializer(serializers.Serializer):
 
 class JoinCodeSerializer(serializers.Serializer):
     code = serializers.CharField(help_text="The code in the mission's QR (`rtap:j1:<code>`).")
+
+
+class MissionSharingSerializer(serializers.Serializer):
+    state = serializers.ChoiceField(
+        choices=SHARING_STATES,
+        help_text=(
+            "`running`, or why not: `not_started` (never started), `ended` (the host ended it),"
+            " `idle` (24 hours with no uploads or live connections), `lapsed` (the host's"
+            " subscription or Op Pass no longer covers it)."
+        ),
+    )
+    running = serializers.BooleanField()
+    started_at = serializers.DateTimeField(allow_null=True, help_text="The latest start.")
+    ended_at = serializers.DateTimeField(allow_null=True)
+    idle_ends_at = serializers.DateTimeField(
+        allow_null=True, help_text="While running: when it ends unless it is used before then."
+    )
+    players = serializers.IntegerField(help_text="Active members, the host included.")
+    seats = serializers.IntegerField(
+        allow_null=True,
+        help_text="Players the host's subscription or Op Pass allows; empty when neither covers"
+        " the mission.",
+    )
+    op_pass_expires_at = serializers.DateTimeField(
+        allow_null=True, help_text="When the Op Pass used on this mission runs out."
+    )
+
+
+class DevFillSeatsSerializer(serializers.Serializer):
+    players = serializers.IntegerField(
+        min_value=1, max_value=1000, help_text="Active members to end up with, the host included."
+    )
 
 
 class InviteAcceptedSerializer(serializers.Serializer):

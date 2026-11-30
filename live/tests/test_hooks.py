@@ -107,21 +107,21 @@ async def test_removal_leaves_the_persons_phone_on_another_mission(mission, alic
     await elsewhere.nothing()
 
 
-async def test_end_mission_clears_everyone(mission, alice, bob, store):
+async def test_delete_mission_clears_everyone(mission, alice, bob, store):
     owner_phone = await joined(mission, (await pair(alice))[0])
     member_phone, _ = await sharing(mission, bob)
     assert (await owner_phone.receive())["publicId"] == bob.public_id
-    await database_sync_to_async(lifecycle.end_mission)(mission)
+    await database_sync_to_async(lifecycle.delete_mission)(mission)
     assert await owner_phone.closed() == (4003, "not_a_member")
     assert await member_phone.closed() == (4003, "not_a_member")
     assert store.snapshot(str(mission.id), T) == []
 
 
-async def test_end_mission_with_no_other_members_clears_it(alice, store):
+async def test_delete_mission_with_no_other_members_clears_it(alice, store):
     solo = await database_sync_to_async(make_mission)(alice)
     phone = await joined(solo, (await pair(alice))[0])
     store.put(str(solo.id), alice.public_id, "s1", Position(1, 2, None, 3, T, T), T)
-    await database_sync_to_async(lifecycle.end_mission)(solo)
+    await database_sync_to_async(lifecycle.delete_mission)(solo)
     assert await phone.closed() == (4003, "not_a_member")
     assert store.snapshot(str(solo.id), T) == []
 
@@ -181,7 +181,7 @@ async def test_rolled_back_transaction_clears_nothing(mission, alice, bob, store
 
     def attempt():
         with pytest.raises(RuntimeError), transaction.atomic():
-            lifecycle.end_mission(mission)
+            lifecycle.delete_mission(mission)
             revoke(session, Session.RevokeReason.SIGN_OUT)
             raise RuntimeError
 
@@ -194,7 +194,7 @@ async def test_rolled_back_transaction_clears_nothing(mission, alice, bob, store
 async def test_hooks_do_nothing_when_off(mission, alice, bob, store):
     store.put(str(mission.id), alice.public_id, "s1", Position(1, 2, None, 3, T, T), T)
     with override_settings(LIVE_LOCATIONS_ENABLED=False):
-        await database_sync_to_async(lifecycle.end_mission)(mission)
+        await database_sync_to_async(lifecycle.delete_mission)(mission)
     assert len(store.snapshot(str(mission.id), T)) == 1
 
 

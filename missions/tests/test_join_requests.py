@@ -3,7 +3,7 @@ import uuid
 import pytest
 
 from core.models import SiteSettings
-from missions.lifecycle import end_mission
+from missions.lifecycle import delete_mission
 from missions.models import (
     Mission,
     MissionDeparture,
@@ -74,7 +74,7 @@ def test_reset_code_is_join_code_invalid():
 def test_deleted_mission_code_is_join_code_invalid():
     owner, user = make_user("o@x.com"), make_user("u@x.com")
     mission = make_mission(owner, members=[make_user("m@x.com")])
-    end_mission(mission)
+    delete_mission(mission)
     assert code_of(request_join(user, mission)) == (404, "join_code_invalid")
 
 
@@ -163,7 +163,7 @@ def test_my_requests_lists_pending_and_declined_on_live_missions():
     mine_declined = MissionJoinRequest.objects.create(mission=two, user=me, state="declined")
     MissionJoinRequest.objects.create(mission=gone, user=me)
     MissionJoinRequest.objects.create(mission=one, user=other)
-    end_mission(gone)  # soft deletes (has a member besides the owner)
+    delete_mission(gone)  # soft deletes (has a member besides the owner)
     MissionJoinRequest.objects.create(mission=gone, user=me)  # as if one slipped through
     response = client_for(me).get(REQUESTS)
     assert response.status_code == 200
@@ -360,8 +360,8 @@ def test_mission_delete_removes_requests():
     hard = make_mission(owner)
     MissionJoinRequest.objects.create(mission=soft, user=a)
     MissionJoinRequest.objects.create(mission=hard, user=a, state="declined")
-    end_mission(soft)
-    end_mission(hard)
+    delete_mission(soft)
+    delete_mission(hard)
     assert Mission.objects.filter(pk=soft.pk, deleted_at__isnull=False).exists()
     assert not MissionJoinRequest.objects.exists()
 

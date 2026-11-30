@@ -9,7 +9,7 @@ from django.dispatch import receiver
 from accounts.models import User
 
 from . import deleted_rows, events, identity
-from .lifecycle import end_mission, has_recent_departures
+from .lifecycle import delete_mission, has_recent_departures
 from .models import MapItemOverlay, MapItemOverlayAlias, Mission, MissionInvite, MissionMember
 
 
@@ -17,7 +17,7 @@ from .models import MapItemOverlay, MapItemOverlayAlias, Mission, MissionInvite,
 def end_owned_missions(sender, instance, **kwargs):
     """Deleting an account is the owner deleting their missions."""
     for mission in Mission.objects.filter(owner=instance, deleted_at__isnull=True):
-        end_mission(mission, instance.public_id)
+        delete_mission(mission, instance.public_id)
 
 
 @receiver(pre_save, sender=User, dispatch_uid="missions_note_account_callsign")

@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 from core.exceptions import ApiError
 from core.schema import error_responses
 from missions.access import visible_mission_or_404
+from missions.sharing import note_activity
 from subscriptions.entitlements import can_share_live
 
 from . import hooks, protocol
@@ -54,6 +55,7 @@ class PositionView(APIView):
         _require_enabled()
         mission = visible_mission_or_404(request.user, mission_id)
         can_share_live(request.user, mission).raise_if_refused()
+        note_activity([mission.pk])
         data = request.data if isinstance(request.data, dict) else {}
         try:
             message = protocol.parse(json.dumps({**data, "type": "position"}))

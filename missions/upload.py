@@ -22,7 +22,7 @@ from subscriptions.entitlements import edit_counts
 from . import deleted_rows, events
 from .access import is_owner
 from .field_times import apply_fields, create_time, edit_time
-from .lifecycle import end_mission
+from .lifecycle import delete_mission
 from .models import (
     MapItem,
     MapItemOverlay,
@@ -34,6 +34,7 @@ from .models import (
     RefusedUpload,
     SetAsideOperation,
 )
+from .sharing import note_activity
 from .upload_serializers import (
     EDITED_WHILE_LAPSED,
     LINKED_ROW_DELETED,
@@ -78,6 +79,8 @@ class Context:
     batch_id: uuid.UUID
     operations: list
     set_aside: list[SetAside] = field(default_factory=list)
+    # Missions this batch changed (each logged write): kept from going idle (missions.sharing).
+    touched: set = field(default_factory=set)
     # Missions the owner deletes in this batch while others still need to copy them: the
     # batch's deletes of their children are ignored.
     kept_missions: set[uuid.UUID] = field(default_factory=set)
@@ -228,6 +231,7 @@ class TableHandler:
         self, ctx, mission, row, action: str, at: int, columns=(), values=None, name=None
     ) -> None:
         """`name`: the row's name before an update, so a rename's event keeps both names."""
+        ctx.touched.add(mission.pk)
         details = self.details(row)
         if name is not None:
             details["subject_name"] = name
@@ -350,7 +354,7 @@ class MissionHandler(TableHandler):
             raise forbidden(index, "Only the mission's owner can delete it.")
         if mission.deleted_at is not None:
             return  # already deleted by this owner: a retry
-        end_mission(mission, ctx.user, occurred_at=delete_time(data, ctx.now_ms))
+        delete_mission(mission, ctx.user, occurred_at=delete_time(data, ctx.now_ms))
 
 
 class _CreateRace(IntegrityError):
@@ -682,7 +686,7 @@ def parse_operation(index: int, raw) -> Operation:
 
 def _missions_kept_for_others(user: User, operations: list[Operation]) -> set[uuid.UUID]:
     """Missions this batch's owner deletes while another member row (active or departing)
-    exists: end_mission will soft delete them, so their children must stay."""
+    exists: delete_mission will soft delete them, so their children must stay."""
     ids = {o.id for o in operations if o.type == "missions" and o.op == "DELETE"}
     kept = set()
     for mission in Mission.objects.select_for_update().filter(pk__in=ids, owner=user):
@@ -705,6 +709,7 @@ def apply_batch(user: User, operations: list, *, batch_id: uuid.UUID) -> UploadR
             handler = HANDLERS[operation.type]
             method = getattr(handler, operation.op.lower())
             method(ctx, operation.index, operation.id, operation.data)
+        note_activity(ctx.touched)
     return UploadResult(set_aside=ctx.set_aside)
 
 

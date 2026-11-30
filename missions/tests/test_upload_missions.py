@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 
-from missions.lifecycle import end_mission, remove_member
+from missions.lifecycle import delete_mission, remove_member
 from missions.models import (
     MapItem,
     MapItemOverlay,
@@ -171,7 +171,7 @@ def test_put_of_someone_elses_or_deleted_mission():
 
     member = make_user("m@x.com")
     deleted = make_mission(owner, members=[member])
-    end_mission(deleted)
+    delete_mission(deleted)
     deleted.refresh_from_db()
     assert deleted.deleted_at is not None
     res = upload(client_for(stranger), [put(deleted.id, "Back")])
@@ -235,7 +235,7 @@ def test_departing_member_upload():
 
     # Departing wins over "mission deleted": the device must copy the mission first.
     other = make_mission(owner, members=[member])
-    end_mission(other)
+    delete_mission(other)
     res = upload(client, [patch(other.id, updated_at=now_ms())])
     assert res.json()["code"] == "mission_departing"
 
@@ -410,7 +410,7 @@ def test_owners_other_device_edit_of_deleted_mission_is_set_aside():
     owner, member = make_user("o@x.com"), make_user("m@x.com")
     mission = make_mission(owner, members=[member])
     item, overlay, link = add_children(mission, owner)
-    end_mission(mission)
+    delete_mission(mission)
     events_before = MissionEvent.objects.count()
     t = now_ms()
     ops = [
