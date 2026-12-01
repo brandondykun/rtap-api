@@ -57,8 +57,9 @@ def can_share_live(user, mission: Mission) -> Decision:
 
 def require_can_join(mission: Mission) -> None:
     """Someone joining (accepting an invite, or approved): the mission is running (409
-    mission_not_running) and has a free seat (409 mission_full). A host who downgraded below
-    the players they have keeps them all, but no one new can join."""
+    mission_not_running) and has a free seat (409 mission_full). A mission whose host's cover
+    no longer has a seat for every player (a downgrade, or a pass that made room ending) has
+    stopped (see `cover_end`), so no one joins it until the host removes players and starts it."""
     at = timezone.now()
     if not is_running(mission, at):
         raise ApiError(MISSION_NOT_RUNNING, MISSION_NOT_RUNNING_DETAIL, 409)

@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from core.models import SiteSettings
 from missions.models import MapItem, Mission, MissionInvite, MissionMember, SetAsideOperation
+from subscriptions.entitlements import is_running
 from subscriptions.models import Subscription
 
 from .conftest import client_for, make_mission, make_user, upload
@@ -176,17 +177,30 @@ def test_pending_invites_hold_no_seats():
     assert response.json()["data"] == {"players": 2, "seats": 2}
 
 
-def test_a_downgrade_keeps_everyone_but_blocks_joins():
-    owner = make_user("o@x.com")
-    members = [make_user(f"m{i}@x.com", subscribed=False) for i in range(3)]
-    mission = make_mission(owner, members=members)
-    SiteSettings(squad_seats=2).save()  # now 4 players on 2 seats
-    assert mission.members.count() == 4
-    late = make_user("late@x.com", subscribed=False)
-    invite = MissionInvite.objects.create(mission=mission, invited_user=late, invited_by=owner)
-    assert client_for(late).post(f"/api/v1/invites/{invite.id}/accept/").status_code == 409
+def test_a_downgrade_below_the_players_stops_the_mission_until_some_are_removed():
+    from missions import sharing
+    from missions.lifecycle import remove_member
+
+    owner = make_user("o@x.com")  # Squad: 9 seats
+    subscription = Subscription.objects.get(user=owner)
+    subscription.plan = Subscription.Plan.PLATOON
+    subscription.save()
+    members = [make_user(f"m{i}@x.com", subscribed=False) for i in range(11)]
+    mission = make_mission(owner, members=members)  # 12 players on Platoon's 30
+    sharing.host_cover_changed(owner.pk)
+    assert is_running(Mission.objects.get(pk=mission.pk))
+    # Down to Squad (the subscription's signal moves the mission's runs_until): it stops.
+    subscription.plan = Subscription.Plan.SQUAD
+    subscription.save()
+    mission.refresh_from_db()
+    assert not is_running(mission)
     response = upload(client_for(members[0]), [_put_item(mission, ms(timezone.now()))])
-    assert response.json()["set_aside"] == []  # still sharing
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "mission_not_running"}]
+    start = client_for(owner).post(f"/api/v1/missions/{mission.id}/start/")
+    assert start.json()["code"] == "over_seat_cap"
+    for member in members[:3]:
+        remove_member(mission, mission.members.get(user=member), force=True)
+    assert client_for(owner).post(f"/api/v1/missions/{mission.id}/start/").json()["running"]
 
 
 def test_member_edit_after_the_mission_ended_is_set_aside():
