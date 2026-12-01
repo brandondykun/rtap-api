@@ -11,7 +11,8 @@ streams:
     queries:
       # join_code: members show the QR from the phone (offline; a reset arrives on its own). Every request still needs a yes.
       # started_at, ended_at, runs_until: whether it runs (started, not ended, before runs_until), so phones know without asking.
-      - SELECT id, name, created_by, created_at, updated_at, members_can_invite, owner_public_id, join_code, started_at, ended_at, runs_until FROM missions AS synced_missions WHERE id IN mine
+      # plan_seats, pass_seats, pass_until: its seats (the larger of the plan's and, until pass_until, the pass's), for "4 / 9 members".
+      - SELECT id, name, created_by, created_at, updated_at, members_can_invite, owner_public_id, join_code, started_at, ended_at, runs_until, plan_seats, pass_seats, pass_until FROM missions AS synced_missions WHERE id IN mine
       - SELECT id, mission_id, kind, geometry, sidc, name, notes, style, elevation_m, threat_range_m, horizontal_range_m, vertical_range_ft, created_by, updated_by, created_at, updated_at FROM map_items AS synced_map_items WHERE mission_id IN mine
       - SELECT id, mission_id, name, sort_order, created_by, created_at, updated_at FROM overlays AS synced_overlays WHERE mission_id IN mine
       - SELECT id, mission_id, map_item_id, overlay_id, created_at FROM map_item_overlays AS synced_map_item_overlays WHERE mission_id IN mine

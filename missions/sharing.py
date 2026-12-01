@@ -49,6 +49,19 @@ def _has_pass_that_fits(host: User, players: int) -> bool:
     return any(entitlements.tier_seats(p.plan) >= players for p in entitlements.unused_passes(host))
 
 
+SEAT_FIELDS = ["plan_seats", "pass_seats", "pass_until"]
+
+
+def _set_seats(mission: Mission, at: datetime) -> bool:
+    """Write the mission's synced seat fields; whether any changed (save them with SEAT_FIELDS)."""
+    changed = False
+    for field, value in entitlements.synced_seats(mission, at).items():
+        if getattr(mission, field) != value:
+            setattr(mission, field, value)
+            changed = True
+    return changed
+
+
 def _bind(op_pass: Subscription, mission: Mission, at: datetime) -> None:
     op_pass.mission = mission
     op_pass.starts_at = at
@@ -141,7 +154,10 @@ def start_mission(host: User, mission_id, op_pass_id=None) -> Mission:
         mission.ended_at = None
         mission.last_activity_at = now
         mission.runs_until = entitlements.compute_runs_until(mission, now)
-        mission.save(update_fields=["started_at", "ended_at", "last_activity_at", "runs_until"])
+        _set_seats(mission, now)
+        mission.save(
+            update_fields=["started_at", "ended_at", "last_activity_at", "runs_until", *SEAT_FIELDS]
+        )
         return mission
 
 
@@ -174,7 +190,8 @@ def add_op_pass(host: User, mission_id, op_pass_id) -> Mission:
             )
         _bind(op_pass, mission, now)
         mission.runs_until = entitlements.compute_runs_until(mission, now)
-        mission.save(update_fields=["runs_until"])
+        _set_seats(mission, now)
+        mission.save(update_fields=["runs_until", *SEAT_FIELDS])
         return mission
 
 
@@ -230,16 +247,22 @@ def note_activity(mission_ids, at: datetime | None = None) -> None:
 def host_cover_changed(host_id) -> None:
     """The host's subscription or an Op Pass of theirs changed: their started missions'
     `runs_until` follows (a renewal extends it, an end brings it forward, a new grant can restart a
-    lapsed run)."""
+    lapsed run), and every started mission's seats (an ended one's too: members still see them)."""
     at = timezone.now()
     missions = Mission.objects.filter(
-        owner_id=host_id, started_at__isnull=False, ended_at__isnull=True, deleted_at__isnull=True
+        owner_id=host_id, started_at__isnull=False, deleted_at__isnull=True
     )
     for mission in missions:
-        runs_until = entitlements.compute_runs_until(mission, at)
-        if runs_until != mission.runs_until:
-            mission.runs_until = runs_until
-            mission.save(update_fields=["runs_until"])
+        fields = []
+        if mission.ended_at is None:
+            runs_until = entitlements.compute_runs_until(mission, at)
+            if runs_until != mission.runs_until:
+                mission.runs_until = runs_until
+                fields.append("runs_until")
+        if _set_seats(mission, at):
+            fields += SEAT_FIELDS
+        if fields:
+            mission.save(update_fields=fields)
 
 
 def end_idle_missions(at: datetime | None = None) -> int:

@@ -36,6 +36,13 @@ class Mission(models.Model):
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     runs_until = models.DateTimeField(null=True, blank=True)
+    # Its seats, synced so every phone shows "members / seats" without asking: the host's
+    # subscription tier's (empty without one), and the Op Pass's on it until `pass_until`. The
+    # seats now are the larger of the two that still apply (entitlements.mission_seats). Written
+    # with `runs_until` (sharing.refresh_cover).
+    plan_seats = models.PositiveIntegerField(null=True, blank=True)
+    pass_seats = models.PositiveIntegerField(null=True, blank=True)
+    pass_until = models.DateTimeField(null=True, blank=True)
     # Its last upload or live connection, written at most hourly (server-only).
     last_activity_at = models.DateTimeField(null=True, blank=True)
     created_by = models.CharField(max_length=9)

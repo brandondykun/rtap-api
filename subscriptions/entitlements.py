@@ -145,6 +145,21 @@ def mission_seats(mission: Mission, at: datetime | None = None) -> int | None:
     return max(seats, default=None)
 
 
+def synced_seats(mission: Mission, at: datetime | None = None) -> dict:
+    """The mission's seat fields as phones get them: its host's subscription tier's seats, and the
+    Op Pass's on it with when the pass ends (the seats now: the larger of those still applying)."""
+    at = at or timezone.now()
+    subscription = (
+        active_subscription(mission.owner, at=at) if mission.owner_id is not None else None
+    )
+    op_pass = covering_pass(mission, at)
+    return {
+        "plan_seats": tier_seats(subscription.plan) if subscription is not None else None,
+        "pass_seats": tier_seats(op_pass.plan) if op_pass is not None else None,
+        "pass_until": op_pass.expires_at if op_pass is not None else None,
+    }
+
+
 def cover_end(mission: Mission, at: datetime | None = None) -> datetime | None:
     """When the host's cover for this mission (their subscription, or the Op Pass bound to it)
     ends, as it stands at `at`: None when it never does (a lifetime grant). Only cover with a seat

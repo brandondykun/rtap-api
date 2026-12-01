@@ -630,3 +630,26 @@ def test_status_says_when_the_pass_ending_stops_sharing(host, free_host):
     status = client_for(host).get(f"/api/v1/missions/{covered.id}/sharing/").json()
     assert status["op_pass_ends_sharing"] is True
     assert status["op_pass_plan"] == "platoon"
+
+
+def test_seat_fields_follow_the_plan_and_the_pass(host):
+    mission = make_mission(host, started=False)
+    _start(host, mission)
+    mission.refresh_from_db()
+    assert (mission.plan_seats, mission.pass_seats, mission.pass_until) == (9, None, None)
+    platoon = _give_pass(host, "platoon")
+    _add_pass(host, mission, platoon)
+    mission.refresh_from_db()
+    platoon.refresh_from_db()
+    assert (mission.plan_seats, mission.pass_seats, mission.pass_until) == (
+        9,
+        30,
+        platoon.expires_at,
+    )
+    # An ended mission's seats still follow the host's plan: members see them.
+    _end(host, mission)
+    subscription = Subscription.objects.get(user=host, kind=Subscription.Kind.SUBSCRIPTION)
+    subscription.plan = Subscription.Plan.COMPANY
+    subscription.save()
+    mission.refresh_from_db()
+    assert mission.plan_seats == 120
