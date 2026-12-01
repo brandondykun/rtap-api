@@ -81,6 +81,11 @@ urlpatterns = [
         name="mission-start",
     ),
     path(
+        "missions/<uuid:mission_id>/op-pass/",
+        sharing.MissionAddPassView.as_view(),
+        name="mission-add-pass",
+    ),
+    path(
         "missions/<uuid:mission_id>/end/",
         sharing.MissionEndView.as_view(),
         name="mission-end",

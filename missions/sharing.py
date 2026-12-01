@@ -6,9 +6,12 @@ a time. A started mission carries `runs_until`, when it stops on its own (idle, 
 cover ending): synced, so members' phones know whether it runs without asking. This module keeps
 it current: Start, activity, and any change to the host's subscription or Op Pass rewrite it.
 
-Starting needs the host's subscription or an Op Pass to cover every active member. When the
-subscription doesn't, an unused Op Pass big enough is bound to the mission and its clock starts;
-a bound pass never moves to another mission.
+Starting needs the host's subscription or an Op Pass to cover every active member. The host may
+pick the unused Op Pass to start with; otherwise, when the subscription doesn't cover them, the
+smallest unused Op Pass big enough is bound to the mission and its clock starts. A running
+mission can also take a bigger pass (more seats) at any time. A bound pass never moves to another
+mission. Only cover with a seat for every player keeps a mission running (see
+`entitlements.cover_end`), so when players join or leave, `players_changed` moves `runs_until`.
 """
 
 from datetime import datetime, timedelta
@@ -57,6 +60,34 @@ def _bind(op_pass: Subscription, mission: Mission, at: datetime) -> None:
     op_pass.save(update_fields=["mission", "starts_at", "expires_at"])
 
 
+def _chosen_pass(host: User, op_pass_id) -> Subscription:
+    """The host's unused Op Pass they picked, locked; 409 `op_pass_unavailable` when it isn't one
+    (not theirs, already used, or refunded)."""
+    op_pass = (
+        entitlements.unused_passes(host).select_for_update().filter(pk=op_pass_id).first()
+        if op_pass_id is not None
+        else None
+    )
+    if op_pass is None:
+        raise ApiError(
+            "op_pass_unavailable",
+            "That Op Pass can't be used: it's already been used, or isn't yours. Pick another,"
+            " then try again.",
+            409,
+        )
+    return op_pass
+
+
+def _over_seat_cap(players: int, seats: int) -> ApiError:
+    return ApiError(
+        "over_seat_cap",
+        f"This mission has {players} players and your plan allows {seats}. Remove"
+        " players, use a bigger Op Pass, or upgrade, then start it.",
+        403,
+        data={"players": players, "seats": seats},
+    )
+
+
 def _no_entitlement(mission: Mission) -> ApiError:
     if mission.op_passes.exists():
         detail = (
@@ -68,12 +99,13 @@ def _no_entitlement(mission: Mission) -> ApiError:
     return ApiError("no_entitlement", detail, 403)
 
 
-def start_mission(host: User, mission_id) -> Mission:
+def start_mission(host: User, mission_id, op_pass_id=None) -> Mission:
     """Start (or restart) sharing the host's mission. Already running: nothing changes.
+    `op_pass_id`: the host's unused Op Pass to start it with, bound whatever else covers it.
 
     Refuses with 404/403 `not_mission_owner` (not theirs), 409 `other_mission_running` (data:
-    the running mission's id and name), 403 `no_entitlement`, or 403 `over_seat_cap` (data:
-    `players` and `seats`)."""
+    the running mission's id and name), 409 `op_pass_unavailable` (the pass picked can't be
+    used), 403 `no_entitlement`, or 403 `over_seat_cap` (data: `players` and `seats`)."""
     with transaction.atomic():
         # The host's row first, so two starts at once can't both pass the one-mission rule.
         User.objects.select_for_update().filter(pk=host.pk).first()
@@ -90,6 +122,12 @@ def start_mission(host: User, mission_id) -> Mission:
                 data={"mission_id": str(other.pk), "name": other.name},
             )
         players = entitlements.players(mission)
+        if op_pass_id is not None:
+            chosen = _chosen_pass(host, op_pass_id)
+            chosen_seats = entitlements.tier_seats(chosen.plan)
+            if chosen_seats < players:
+                raise _over_seat_cap(players, chosen_seats)
+            _bind(chosen, mission, now)
         seats = entitlements.mission_seats(mission, now)
         if seats is None or seats < players:
             op_pass = _pass_to_bind(host, players)
@@ -99,19 +137,66 @@ def start_mission(host: User, mission_id) -> Mission:
         if seats is None:
             raise _no_entitlement(mission)
         if seats < players:
-            raise ApiError(
-                "over_seat_cap",
-                f"This mission has {players} players and your plan allows {seats}. Remove"
-                " players or upgrade, then start it.",
-                403,
-                data={"players": players, "seats": seats},
-            )
+            raise _over_seat_cap(players, seats)
         mission.started_at = now
         mission.ended_at = None
         mission.last_activity_at = now
         mission.runs_until = entitlements.compute_runs_until(mission, now)
         mission.save(update_fields=["started_at", "ended_at", "last_activity_at", "runs_until"])
         return mission
+
+
+def add_op_pass(host: User, mission_id, op_pass_id) -> Mission:
+    """Use one of the host's unused Op Passes on their running mission for more seats: it is
+    bound to the mission and its clock starts now.
+
+    Refuses with 404/403 `not_mission_owner`, 409 `mission_not_running` (start it with the pass
+    instead), 409 `op_pass_unavailable`, or 409 `op_pass_too_small` (data: the pass's `seats` and
+    the mission's `seats` now): it has to add seats."""
+    with transaction.atomic():
+        mission = lock_owned_mission_or_error(host, mission_id)
+        now = timezone.now()
+        if not entitlements.is_running(mission, now):
+            raise ApiError(
+                entitlements.MISSION_NOT_RUNNING,
+                "This mission isn't running. Start it with the Op Pass instead.",
+                409,
+            )
+        op_pass = _chosen_pass(host, op_pass_id)
+        seats = entitlements.mission_seats(mission, now) or 0
+        pass_seats = entitlements.tier_seats(op_pass.plan)
+        if pass_seats <= seats:
+            raise ApiError(
+                "op_pass_too_small",
+                f"That Op Pass allows {pass_seats} players, and this mission already has room for"
+                f" {seats}. Pick a bigger one.",
+                409,
+                data={"pass_seats": pass_seats, "seats": seats},
+            )
+        _bind(op_pass, mission, now)
+        mission.runs_until = entitlements.compute_runs_until(mission, now)
+        mission.save(update_fields=["runs_until"])
+        return mission
+
+
+def players_changed(mission_id) -> None:
+    """Someone joined or left a running mission: only cover with a seat for each player counts
+    (a subscription too small for the players doesn't carry the mission past its Op Pass), so its
+    `runs_until` follows. A mission that has stopped stays stopped: its host starts it again."""
+    at = timezone.now()
+    mission = Mission.objects.filter(
+        pk=mission_id,
+        started_at__isnull=False,
+        ended_at__isnull=True,
+        deleted_at__isnull=True,
+        runs_until__gt=at,
+    ).first()
+    if mission is None:
+        return
+    runs_until = entitlements.compute_runs_until(mission, at)
+    if runs_until != mission.runs_until:
+        mission.runs_until = runs_until
+        mission.save(update_fields=["runs_until"])
 
 
 def end_mission(host: User, mission_id) -> Mission:
@@ -189,4 +274,5 @@ def sharing_status(mission: Mission, at: datetime | None = None) -> dict:
         "players": entitlements.players(mission),
         "seats": entitlements.mission_seats(mission, at),
         "op_pass_expires_at": op_pass.expires_at if op_pass is not None else None,
+        "op_pass_plan": op_pass.plan if op_pass is not None else None,
     }

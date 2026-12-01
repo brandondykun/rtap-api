@@ -146,18 +146,21 @@ def mission_seats(mission: Mission, at: datetime | None = None) -> int | None:
 
 def cover_end(mission: Mission, at: datetime | None = None) -> datetime | None:
     """When the host's cover for this mission (their subscription, or the Op Pass bound to it)
-    ends, as it stands at `at`: None when it never does (a lifetime grant). When nothing covers it
-    at `at`, when the last cover ended (`at` itself if it never had one)."""
+    ends, as it stands at `at`: None when it never does (a lifetime grant). Only cover with a seat
+    for every player counts: when an Op Pass that made room for more ends, a subscription too small
+    for the players doesn't carry the mission on (the host removes players to start it again). When
+    nothing covers it at `at`, when the last cover ended (`at` itself if it never had one)."""
     at = at or timezone.now()
+    count = players(mission)
     ends = []
     if mission.owner_id is not None:
         subscription = active_subscription(mission.owner, at=at)
-        if subscription is not None:
+        if subscription is not None and tier_seats(subscription.plan) >= count:
             if subscription.expires_at is None:
                 return None
             ends.append(subscription.expires_at)
     op_pass = covering_pass(mission, at)
-    if op_pass is not None:
+    if op_pass is not None and tier_seats(op_pass.plan) >= count:
         ends.append(op_pass.expires_at)
     return max(ends, default=None) or _last_cover_end(mission, at)
 
@@ -191,7 +194,15 @@ def sharing_state(mission: Mission, at: datetime | None = None) -> str:
     if mission.ended_at is not None:
         return ENDED
     if mission.runs_until is None or at >= mission.runs_until:
-        return IDLE if mission_seats(mission, at) is not None else LAPSED
+        # Idle only when it stopped by going idle, and its cover still has room for everyone; else
+        # its cover ran out (or ran out of room: a pass that made room ended).
+        went_idle = (
+            mission.runs_until is not None
+            and mission.last_activity_at is not None
+            and mission.runs_until >= mission.last_activity_at + idle_after()
+        )
+        seats = mission_seats(mission, at)
+        return IDLE if went_idle and seats is not None and seats >= players(mission) else LAPSED
     return RUNNING
 
 

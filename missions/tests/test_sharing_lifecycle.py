@@ -468,3 +468,137 @@ def test_turning_the_test_subscription_off_stops_running_missions(host):
     assert client.delete("/api/v1/subscriptions/test/").status_code == 204
     mission.refresh_from_db()
     assert entitlements.sharing_state(mission) == entitlements.LAPSED
+
+
+# Picking the Op Pass, adding one while running, and a pass running out with more players than
+# the subscription allows.
+
+
+def _start_with(user, mission, op_pass):
+    return client_for(user).post(
+        f"/api/v1/missions/{mission.id}/start/", {"op_pass": str(op_pass.pk)}, format="json"
+    )
+
+
+def _add_pass(user, mission, op_pass):
+    return client_for(user).post(
+        f"/api/v1/missions/{mission.id}/op-pass/", {"op_pass": str(op_pass.pk)}, format="json"
+    )
+
+
+def _join(mission, users):
+    from missions.membership import join_mission
+
+    for user in users:
+        join_mission(mission, user, actor=mission.owner)
+
+
+def test_start_with_the_pass_picked_even_when_the_subscription_covers(host):
+    _give_pass(host, "squad")
+    platoon = _give_pass(host, "platoon")
+    mission = make_mission(host, started=False)
+    body = _start_with(host, mission, platoon).json()
+    platoon.refresh_from_db()
+    assert platoon.mission_id == mission.id
+    assert body["seats"] == 30
+    assert body["op_pass_plan"] == "platoon"
+
+
+def test_start_refuses_a_pass_that_is_used_or_not_theirs(host, free_host):
+    theirs = _give_pass(free_host, "platoon")
+    mission = make_mission(host, started=False)
+    response = _start_with(host, mission, theirs)
+    assert response.status_code == 409 and response.json()["code"] == "op_pass_unavailable"
+    used = _give_pass(host, "platoon")
+    first = make_mission(host, started=False)
+    _start_with(host, first, used)
+    _end(host, first)
+    assert _start_with(host, mission, used).json()["code"] == "op_pass_unavailable"
+
+
+def test_start_refuses_a_pass_too_small_for_the_players(free_host):
+    squad = _give_pass(free_host, "squad")
+    mission = make_mission(free_host, members=_members(9), started=False)
+    response = _start_with(free_host, mission, squad)
+    assert response.status_code == 403
+    assert response.json()["data"] == {"players": 10, "seats": 9}
+    squad.refresh_from_db()
+    assert squad.mission_id is None
+
+
+def test_a_running_mission_takes_a_bigger_pass(host):
+    mission = make_mission(host)
+    platoon = _give_pass(host, "platoon")
+    body = _add_pass(host, mission, platoon).json()
+    platoon.refresh_from_db()
+    assert body["seats"] == 30 and body["running"] is True
+    assert platoon.mission_id == mission.id and platoon.expires_at is not None
+
+
+def test_adding_a_pass_needs_it_running_bigger_and_unused(host):
+    squad, platoon = _give_pass(host, "squad"), _give_pass(host, "platoon")
+    mission = make_mission(host)
+    response = _add_pass(host, mission, squad)
+    assert response.status_code == 409
+    assert response.json()["code"] == "op_pass_too_small"
+    assert response.json()["data"] == {"pass_seats": 9, "seats": 9}
+    stopped = make_mission(host, started=False)
+    assert _add_pass(host, stopped, platoon).json()["code"] == "mission_not_running"
+    other = make_user("other@example.com")
+    assert _add_pass(other, mission, platoon).status_code in (403, 404)
+
+
+def test_a_pass_running_out_with_more_players_than_the_subscription_stops_the_mission(host):
+    platoon = _give_pass(host, "platoon")
+    mission = make_mission(host, started=False)
+    _start_with(host, mission, platoon)
+    mission.refresh_from_db()
+    # With Squad's 9 seats the subscription would carry it on; with 12 players it can't.
+    _join(mission, _members(11))
+    mission.refresh_from_db()
+    platoon.refresh_from_db()
+    assert entitlements.cover_end(mission) == platoon.expires_at
+    Subscription.objects.filter(pk=platoon.pk).update(expires_at=timezone.now())
+    sharing.host_cover_changed(host.pk)
+    mission.refresh_from_db()
+    assert sharing.sharing_status(mission)["state"] == "lapsed"
+    response = _start(host, mission)
+    assert response.json()["code"] == "over_seat_cap"
+    assert response.json()["data"] == {"players": 12, "seats": 9}
+
+
+def test_removing_players_lets_the_subscription_carry_it_again(host):
+    from missions.lifecycle import remove_member
+
+    platoon = _give_pass(host, "platoon")
+    mission = make_mission(host, started=False)
+    _start_with(host, mission, platoon)
+    extra = _members(10)
+    _join(mission, extra)
+    mission.refresh_from_db()
+    platoon.refresh_from_db()
+    assert entitlements.cover_end(mission) == platoon.expires_at
+    for user in extra[:2]:
+        remove_member(mission, mission.members.get(user=user), force=True)
+    mission.refresh_from_db()
+    assert entitlements.cover_end(mission) > platoon.expires_at  # down to 9: the subscription
+    assert mission.runs_until == mission.last_activity_at + entitlements.idle_after()
+
+
+def test_a_stopped_over_cap_mission_starts_after_removing_players(host):
+    from missions.lifecycle import remove_member
+
+    platoon = _give_pass(host, "platoon")
+    mission = make_mission(host, started=False)
+    _start_with(host, mission, platoon)
+    extra = _members(10)
+    _join(mission, extra)
+    Subscription.objects.filter(pk=platoon.pk).update(expires_at=timezone.now())
+    sharing.host_cover_changed(host.pk)
+    mission.refresh_from_db()
+    for user in extra[:2]:
+        remove_member(mission, mission.members.get(user=user), force=True)
+    mission.refresh_from_db()
+    # Removing players doesn't start it: the host does.
+    assert sharing.sharing_status(mission)["state"] == "lapsed"
+    assert _start(host, mission).json()["running"] is True

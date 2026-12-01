@@ -1,6 +1,6 @@
 """Making someone an active member of a mission (accepting an invite, approving a request)."""
 
-from . import events, identity
+from . import events, identity, sharing
 from .models import Mission, MissionDeparture, MissionMember
 
 
@@ -31,4 +31,5 @@ def join_mission(mission: Mission, user, *, actor) -> bool:
     if joined:
         identity.settle_join(membership)
         events.record_member(mission, user, user, events.JOINED)
+        sharing.players_changed(mission.pk)
     return joined

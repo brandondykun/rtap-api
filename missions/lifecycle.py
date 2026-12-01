@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from live import hooks as live_hooks
 
-from . import events
+from . import events, sharing
 from .models import Mission, MissionDeparture, MissionMember
 
 ENDED_DAYS = 30
@@ -113,12 +113,15 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor
         live_hooks.member_left(locked.pk, member.user.public_id)
         if force:
             member.delete()
-            return
-        member.state = MissionMember.State.DEPARTING
-        member.departure_reason = MissionMember.Reason.REMOVED
-        member.departed_at = timezone.now()
-        member.departure_token = token
-        member.save(update_fields=["state", "departure_reason", "departed_at", "departure_token"])
+        else:
+            member.state = MissionMember.State.DEPARTING
+            member.departure_reason = MissionMember.Reason.REMOVED
+            member.departed_at = timezone.now()
+            member.departure_token = token
+            member.save(
+                update_fields=["state", "departure_reason", "departed_at", "departure_token"]
+            )
+        sharing.players_changed(locked.pk)
 
 
 def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
@@ -140,6 +143,7 @@ def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
         record_departure(
             locked, user, MissionDeparture.Reason.LEFT, token=token, keep_copy=keep_copy
         )
+        sharing.players_changed(locked.pk)
         return True
 
 
