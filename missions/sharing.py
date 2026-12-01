@@ -274,4 +274,9 @@ def sharing_status(mission: Mission, at: datetime | None = None) -> dict:
         "seats": entitlements.mission_seats(mission, at),
         "op_pass_expires_at": op_pass.expires_at if op_pass is not None else None,
         "op_pass_plan": op_pass.plan if op_pass is not None else None,
+        "op_pass_ends_sharing": (
+            state == entitlements.RUNNING
+            and op_pass is not None
+            and entitlements.cover_end(mission, at) == op_pass.expires_at
+        ),
     }

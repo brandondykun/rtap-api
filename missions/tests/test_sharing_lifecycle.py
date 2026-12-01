@@ -614,3 +614,19 @@ def test_a_stopped_over_cap_mission_starts_after_removing_players(host):
     # Removing players doesn't start it: the host does.
     assert sharing.sharing_status(mission)["state"] == "lapsed"
     assert _start(host, mission).json()["running"] is True
+
+
+def test_status_says_when_the_pass_ending_stops_sharing(host, free_host):
+    # Only a pass: its end stops it.
+    op_pass = _give_pass(free_host, "platoon")
+    mission = make_mission(free_host, started=False)
+    assert _start_with(free_host, mission, op_pass).json()["op_pass_ends_sharing"] is True
+    # A subscription that fits the players carries it on after the pass.
+    platoon = _give_pass(host, "platoon")
+    covered = make_mission(host, started=False)
+    assert _start_with(host, covered, platoon).json()["op_pass_ends_sharing"] is False
+    # ...until there are more players than it allows.
+    _join(covered, _members(11))
+    status = client_for(host).get(f"/api/v1/missions/{covered.id}/sharing/").json()
+    assert status["op_pass_ends_sharing"] is True
+    assert status["op_pass_plan"] == "platoon"

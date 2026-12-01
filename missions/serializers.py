@@ -144,6 +144,10 @@ class MissionSharingSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The tier of the Op Pass used on this mission, while it lasts.",
     )
+    op_pass_ends_sharing = serializers.BooleanField(
+        help_text="Running, and its Op Pass's end stops it: nothing else (the host's subscription)"
+        " covers its players after `op_pass_expires_at`.",
+    )
 
 
 class MissionStartSerializer(serializers.Serializer):
