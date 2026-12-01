@@ -197,7 +197,7 @@ def test_an_op_pass_purchase_adds_one_unused_pass(api_client, revenuecat, buyer)
 def test_a_later_sync_leaves_a_used_pass_alone(api_client, revenuecat, buyer):
     deliver(api_client, revenuecat, "op_pass_purchase", buyer)
     mission = make_mission(buyer, started=False)
-    start_mission(buyer, mission.pk)
+    start_mission(buyer, mission.pk, op_pass_id=entitlements.unused_passes(buyer).get().pk)
     bound = Subscription.objects.get(mission=mission)
     deliver(api_client, revenuecat, "op_pass_purchase", buyer)
     bound.refresh_from_db()
@@ -216,7 +216,7 @@ def test_a_refunded_unused_pass_cannot_be_used(api_client, revenuecat, buyer):
 def test_a_refunded_pass_stops_its_mission(api_client, revenuecat, buyer):
     deliver(api_client, revenuecat, "op_pass_purchase", buyer)
     mission = make_mission(buyer, started=False)
-    start_mission(buyer, mission.pk)
+    start_mission(buyer, mission.pk, op_pass_id=entitlements.unused_passes(buyer).get().pk)
     deliver(api_client, revenuecat, "op_pass_refund", buyer)
     assert not entitlements.is_running(Mission.objects.get(pk=mission.pk))
 

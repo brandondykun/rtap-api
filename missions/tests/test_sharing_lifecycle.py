@@ -40,6 +40,12 @@ def _start(user, mission):
     return client_for(user).post(f"/api/v1/missions/{mission.id}/start/")
 
 
+def _start_with(user, mission, op_pass):
+    return client_for(user).post(
+        f"/api/v1/missions/{mission.id}/start/", {"op_pass": str(op_pass.pk)}, format="json"
+    )
+
+
 def _end(user, mission):
     return client_for(user).post(f"/api/v1/missions/{mission.id}/end/")
 
@@ -154,10 +160,10 @@ def test_tier_seats_follow_the_subscription(free_host):
     assert _start(free_host, mission).json()["seats"] == 30
 
 
-def test_start_binds_an_unused_pass(free_host):
+def test_start_binds_the_pass_named(free_host):
     op_pass = _give_pass(free_host)
     mission = make_mission(free_host, started=False)
-    body = _start(free_host, mission).json()
+    body = _start_with(free_host, mission, op_pass).json()
     op_pass.refresh_from_db()
     assert body["running"] is True
     assert op_pass.mission_id == mission.id
@@ -165,10 +171,23 @@ def test_start_binds_an_unused_pass(free_host):
     assert body["op_pass_expires_at"] is not None
 
 
+def test_a_pass_is_never_used_unless_named(free_host, host):
+    op_pass = _give_pass(free_host)
+    mission = make_mission(free_host, started=False)
+    response = _start(free_host, mission)
+    assert response.status_code == 409 and response.json()["code"] == "op_pass_needed"
+    op_pass.refresh_from_db()
+    assert op_pass.mission_id is None and op_pass.expires_at is None
+    # Nor to top up a subscription too small for the players.
+    _give_pass(host, "platoon")
+    crowded = make_mission(host, members=_members(9), started=False)
+    assert _start(host, crowded).json()["code"] == "op_pass_needed"
+
+
 def test_a_bound_pass_never_moves(free_host):
-    _give_pass(free_host)
+    op_pass = _give_pass(free_host)
     first, second = make_mission(free_host, started=False), make_mission(free_host, started=False)
-    _start(free_host, first)
+    _start_with(free_host, first, op_pass)
     _end(free_host, first)
     assert _start(free_host, second).json()["code"] == "no_entitlement"
     # Starting the first again reuses its pass.
@@ -185,18 +204,18 @@ def test_a_subscription_that_covers_keeps_the_pass_unused(host):
 
 def test_a_pass_tops_up_a_small_subscription(host):
     _give_pass(host, "company")
-    small = _give_pass(host, "platoon")
+    platoon = _give_pass(host, "platoon")
     mission = make_mission(host, members=_members(9), started=False)  # 10 players, Squad allows 9
-    body = _start(host, mission).json()
-    small.refresh_from_db()
-    assert small.mission_id == mission.id  # the smallest pass that fits
+    body = _start_with(host, mission, platoon).json()
+    platoon.refresh_from_db()
+    assert platoon.mission_id == mission.id
     assert body["seats"] == 30
 
 
 def test_a_spent_pass_stops_the_mission_and_another_pass_restarts_it(free_host):
     op_pass = _give_pass(free_host)
     mission = make_mission(free_host, started=False)
-    _start(free_host, mission)
+    _start_with(free_host, mission, op_pass)
     Subscription.objects.filter(pk=op_pass.pk).update(
         expires_at=timezone.now() - timedelta(minutes=1)
     )
@@ -206,8 +225,7 @@ def test_a_spent_pass_stops_the_mission_and_another_pass_restarts_it(free_host):
     response = _start(free_host, mission)
     assert response.json()["code"] == "no_entitlement"
     assert "run out" in response.json()["detail"]
-    _give_pass(free_host)
-    assert _start(free_host, mission).json()["running"] is True
+    assert _start_with(free_host, mission, _give_pass(free_host)).json()["running"] is True
     assert mission.op_passes.count() == 2
 
 
@@ -347,9 +365,9 @@ def test_hours_settings_must_be_at_least_one():
 
 
 def test_me_shows_where_a_pass_was_used(free_host):
-    _give_pass(free_host)
+    op_pass = _give_pass(free_host)
     mission = make_mission(free_host, started=False)
-    _start(free_host, mission)
+    _start_with(free_host, mission, op_pass)
     (op_pass,) = client_for(free_host).get("/api/v1/me/").json()["op_passes"]
     assert op_pass["mission"] == str(mission.id)
     assert op_pass["expires_at"] is not None
@@ -450,9 +468,9 @@ def test_a_lifetime_grant_runs_until_idle(free_host):
 
 def test_an_op_pass_caps_runs_until_at_its_end(free_host):
     SiteSettings(idle_end_hours=100).save()  # longer than the pass, so the pass's end comes first
-    _give_pass(free_host)
+    op_pass = _give_pass(free_host)
     mission = make_mission(free_host, started=False)
-    _start(free_host, mission)
+    _start_with(free_host, mission, op_pass)
     mission.refresh_from_db()
     assert mission.runs_until == mission.op_passes.get().expires_at
 
@@ -472,12 +490,6 @@ def test_turning_the_test_subscription_off_stops_running_missions(host):
 
 # Picking the Op Pass, adding one while running, and a pass running out with more players than
 # the subscription allows.
-
-
-def _start_with(user, mission, op_pass):
-    return client_for(user).post(
-        f"/api/v1/missions/{mission.id}/start/", {"op_pass": str(op_pass.pk)}, format="json"
-    )
 
 
 def _add_pass(user, mission, op_pass):

@@ -6,10 +6,10 @@ a time. A started mission carries `runs_until`, when it stops on its own (idle, 
 cover ending): synced, so members' phones know whether it runs without asking. This module keeps
 it current: Start, activity, and any change to the host's subscription or Op Pass rewrite it.
 
-Starting needs the host's subscription or an Op Pass to cover every active member. The host may
-pick the unused Op Pass to start with; otherwise, when the subscription doesn't cover them, the
-smallest unused Op Pass big enough is bound to the mission and its clock starts. A running
-mission can also take a bigger pass (more seats) at any time. A bound pass never moves to another
+Starting needs the host's subscription or an Op Pass to cover every active member. An Op Pass is
+only ever used when the host names it (Start with one, or add one to a running mission), so they
+always know when its clock starts: the server never picks one for them. A running mission can
+take a bigger pass (more seats) at any time. A bound pass never moves to another
 mission. Only cover with a seat for every player keeps a mission running (see
 `entitlements.cover_end`), so when players join or leave, `players_changed` moves `runs_until`.
 """
@@ -45,12 +45,8 @@ def running_mission_of(host: User, at: datetime, *, exclude=None) -> Mission | N
     return next((m for m in candidates if entitlements.is_running(m, at)), None)
 
 
-def _pass_to_bind(host: User, players: int) -> Subscription | None:
-    """The host's smallest unused Op Pass that fits `players`."""
-    fitting = [
-        p for p in entitlements.unused_passes(host) if entitlements.tier_seats(p.plan) >= players
-    ]
-    return min(fitting, key=lambda p: entitlements.tier_seats(p.plan), default=None)
+def _has_pass_that_fits(host: User, players: int) -> bool:
+    return any(entitlements.tier_seats(p.plan) >= players for p in entitlements.unused_passes(host))
 
 
 def _bind(op_pass: Subscription, mission: Mission, at: datetime) -> None:
@@ -102,10 +98,12 @@ def _no_entitlement(mission: Mission) -> ApiError:
 def start_mission(host: User, mission_id, op_pass_id=None) -> Mission:
     """Start (or restart) sharing the host's mission. Already running: nothing changes.
     `op_pass_id`: the host's unused Op Pass to start it with, bound whatever else covers it.
+    Without one, only what already covers it (the subscription, or a pass already on it) counts.
 
     Refuses with 404/403 `not_mission_owner` (not theirs), 409 `other_mission_running` (data:
     the running mission's id and name), 409 `op_pass_unavailable` (the pass picked can't be
-    used), 403 `no_entitlement`, or 403 `over_seat_cap` (data: `players` and `seats`)."""
+    used), 409 `op_pass_needed` (nothing covers it without one of their unused passes: pick
+    one), 403 `no_entitlement`, or 403 `over_seat_cap` (data: `players` and `seats`)."""
     with transaction.atomic():
         # The host's row first, so two starts at once can't both pass the one-mission rule.
         User.objects.select_for_update().filter(pk=host.pk).first()
@@ -129,11 +127,12 @@ def start_mission(host: User, mission_id, op_pass_id=None) -> Mission:
                 raise _over_seat_cap(players, chosen_seats)
             _bind(chosen, mission, now)
         seats = entitlements.mission_seats(mission, now)
-        if seats is None or seats < players:
-            op_pass = _pass_to_bind(host, players)
-            if op_pass is not None:
-                _bind(op_pass, mission, now)
-                seats = entitlements.mission_seats(mission, now)
+        if (seats is None or seats < players) and _has_pass_that_fits(host, players):
+            raise ApiError(
+                "op_pass_needed",
+                "Pick the Op Pass to start this mission with: its 72 hours start when you do.",
+                409,
+            )
         if seats is None:
             raise _no_entitlement(mission)
         if seats < players:
