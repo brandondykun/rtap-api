@@ -14,6 +14,7 @@ makes repeats and out-of-order delivery harmless. Access always comes from these
 """
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -78,6 +79,16 @@ REFUND = "CUSTOMER_SUPPORT"
 def product(product_id: str) -> Product | None:
     """What a product id sells; a Google Play id may carry its base plan (rtap.squad:monthly)."""
     return PRODUCTS.get(product_id) or PRODUCTS.get(product_id.split(":", 1)[0])
+
+
+PERIODS = ("monthly", "annual")
+
+
+def period(product_id: str) -> str | None:
+    """How often a store subscription renews (rtap.squad.monthly, rtap.squad:annual); None for
+    anything else (a grant, a pass)."""
+    end = re.split(r"[.:]", product_id)[-1] if product_id else ""
+    return end if end in PERIODS else None
 
 
 def _when(value) -> datetime | None:

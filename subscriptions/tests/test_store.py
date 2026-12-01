@@ -414,6 +414,7 @@ def test_refresh_mirrors_my_purchases_and_answers_the_profile(revenuecat, buyer)
     assert resp.status_code == 200
     assert resp.json()["subscription"]["plan"] == "squad"
     assert resp.json()["subscription"]["source"] == "app_store"
+    assert resp.json()["subscription"]["period"] == "monthly"
     assert revenuecat.asked == [buyer.public_id]
 
 
@@ -449,3 +450,18 @@ def test_test_store_purchases_count_in_development(buyer):
 def test_test_store_purchases_never_count_in_production(buyer):
     store.sync_customer(buyer, _test_store_customer(buyer))
     assert active_subscription(buyer) is None
+
+
+@pytest.mark.parametrize(
+    ("product_id", "expected"),
+    [
+        ("rtap.squad.monthly", "monthly"),
+        ("rtap.company.annual", "annual"),
+        ("rtap.platoon:annual", "annual"),
+        ("rtap.squad", None),
+        ("rtap.pass.squad", None),
+        ("", None),
+    ],
+)
+def test_period_comes_from_the_product(product_id, expected):
+    assert store.period(product_id) == expected
