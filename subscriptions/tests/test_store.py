@@ -465,3 +465,15 @@ def test_test_store_purchases_never_count_in_production(buyer):
 )
 def test_period_comes_from_the_product(product_id, expected):
     assert store.period(product_id) == expected
+
+
+@webhook_on
+def test_a_renewing_subscription_keeps_its_missions_running_past_its_period(
+    api_client, revenuecat, buyer
+):
+    """Set to renew, its missions run RENEWAL_WAIT past its end, for a renewal that comes late."""
+    deliver(api_client, revenuecat, "squad_purchase", buyer)
+    row = Subscription.objects.get(user=buyer, kind=Subscription.Kind.SUBSCRIPTION)
+    assert row.renews
+    mission = make_mission(buyer)
+    assert entitlements.cover_end(mission) == row.expires_at + entitlements.RENEWAL_WAIT

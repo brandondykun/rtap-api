@@ -134,3 +134,38 @@ def test_tier_seats_come_from_site_settings():
     SiteSettings(platoon_seats=40).save()
     assert entitlements.tier_seats("squad") == 9
     assert entitlements.tier_seats("platoon") == 40
+
+
+def test_a_store_subscription_keeps_its_missions_running_a_while_past_its_period(free):
+    """Its renewal can reach the server a little after the period ends: the missions keep
+    running RENEWAL_WAIT past it, so members never see sharing stop and start again."""
+    subscription = subscribe(free, minutes=5, source="test_store", renews=True)
+    mission = make_mission(free)
+    assert mission.runs_until == subscription.expires_at + entitlements.RENEWAL_WAIT
+    just_after = subscription.expires_at + timedelta(minutes=1)
+    assert entitlements.is_running(mission, just_after)
+    assert entitlements.mission_seats(mission, just_after) == entitlements.tier_seats("squad")
+    assert entitlements.compute_runs_until(mission, just_after) == mission.runs_until
+    # The renewal arrives: the next period carries it on.
+    subscription.expires_at += timedelta(minutes=5)
+    subscription.save()
+    mission.refresh_from_db()
+    assert mission.runs_until == subscription.expires_at + entitlements.RENEWAL_WAIT
+
+
+def test_a_store_subscription_not_renewed_stops_its_missions_after_the_wait(free):
+    subscription = subscribe(free, minutes=5, source="test_store", renews=True)
+    mission = make_mission(free)
+    waited = subscription.expires_at + entitlements.RENEWAL_WAIT
+    after = waited + timedelta(minutes=1)
+    assert entitlements.sharing_state(mission, after) == entitlements.LAPSED
+    assert entitlements.run_stopped_at(mission, after) == waited
+    assert entitlements.cover_end(mission, after) == waited
+
+
+@pytest.mark.parametrize("source,renews", [("admin", False), ("test_store", False)])
+def test_no_renewal_wait_unless_set_to_renew(free, source, renews):
+    """A grant, or a store subscription cancelled or over, stops its missions at its end."""
+    subscription = subscribe(free, minutes=5, source=source, renews=renews)
+    mission = make_mission(free)
+    assert mission.runs_until == subscription.expires_at

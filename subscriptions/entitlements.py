@@ -46,6 +46,13 @@ class Decision:
             raise ApiError(self.code, self.detail, status)
 
 
+# A store subscription renews at the end of its period, and the store's word that it did can
+# reach the server a little after. While one is set to renew (`Subscription.renews`), its
+# missions keep running this long past the period's end, so a renewal never stops them for a
+# moment (and members' maps never turn view only and back). A reported expiry stops them at once.
+RENEWAL_WAIT = timedelta(hours=1)
+
+
 ALLOWED = Decision(True)
 NOT_RUNNING = Decision(False, MISSION_NOT_RUNNING, MISSION_NOT_RUNNING_DETAIL)
 
@@ -130,13 +137,44 @@ def can_share_new_mission(user, at: datetime | None = None) -> bool:
     return active_subscription(user, at) is not None or unused_passes(user).exists()
 
 
+def hosting_subscription(user, at: datetime | None = None) -> Subscription | None:
+    """The subscription that covers the user's missions at `at`: their active one, else a store
+    one set to renew whose period ended less than RENEWAL_WAIT ago (its renewal may not have
+    reached us yet)."""
+    at = at or timezone.now()
+    subscription = active_subscription(user, at=at)
+    if subscription is not None:
+        return subscription
+    return (
+        Subscription.objects.filter(
+            user=user,
+            kind=Subscription.Kind.SUBSCRIPTION,
+            renews=True,
+            starts_at__lte=at,
+            expires_at__lte=at,
+            expires_at__gt=at - RENEWAL_WAIT,
+        )
+        .order_by("-expires_at")
+        .first()
+    )
+
+
+def covers_until(subscription: Subscription) -> datetime | None:
+    """When a subscription stops covering missions: its end, plus RENEWAL_WAIT while it is set
+    to renew."""
+    if subscription.expires_at is None:
+        return None
+    wait = RENEWAL_WAIT if subscription.renews else timedelta(0)
+    return subscription.expires_at + wait
+
+
 def mission_seats(mission: Mission, at: datetime | None = None) -> int | None:
     """How many players the host's entitlement allows in this mission at `at`: the larger of
     their subscription's tier and the bound Op Pass's. None when neither covers it."""
     at = at or timezone.now()
     seats = []
     if mission.owner_id is not None:
-        subscription = active_subscription(mission.owner, at=at)
+        subscription = hosting_subscription(mission.owner, at=at)
         if subscription is not None:
             seats.append(tier_seats(subscription.plan))
     op_pass = covering_pass(mission, at)
@@ -150,7 +188,7 @@ def synced_seats(mission: Mission, at: datetime | None = None) -> dict:
     Op Pass's on it with when the pass ends (the seats now: the larger of those still applying)."""
     at = at or timezone.now()
     subscription = (
-        active_subscription(mission.owner, at=at) if mission.owner_id is not None else None
+        hosting_subscription(mission.owner, at=at) if mission.owner_id is not None else None
     )
     op_pass = covering_pass(mission, at)
     return {
@@ -161,8 +199,9 @@ def synced_seats(mission: Mission, at: datetime | None = None) -> dict:
 
 
 def cover_end(mission: Mission, at: datetime | None = None) -> datetime | None:
-    """When the host's cover for this mission (their subscription, or the Op Pass bound to it)
-    ends, as it stands at `at`: None when it never does (a lifetime grant). Only cover with a seat
+    """When the host's cover for this mission (their subscription, RENEWAL_WAIT past its period
+    from a store, or the Op Pass bound to it) ends, as it stands at `at`: None when it never does
+    (a lifetime grant). Only cover with a seat
     for every player counts: when an Op Pass that made room for more ends, a subscription too small
     for the players doesn't carry the mission on (the host removes players to start it again). When
     nothing covers it at `at`, when the last cover ended (`at` itself if it never had one)."""
@@ -170,11 +209,11 @@ def cover_end(mission: Mission, at: datetime | None = None) -> datetime | None:
     count = players(mission)
     ends = []
     if mission.owner_id is not None:
-        subscription = active_subscription(mission.owner, at=at)
+        subscription = hosting_subscription(mission.owner, at=at)
         if subscription is not None and tier_seats(subscription.plan) >= count:
             if subscription.expires_at is None:
                 return None
-            ends.append(subscription.expires_at)
+            ends.append(covers_until(subscription))
     op_pass = covering_pass(mission, at)
     if op_pass is not None and tier_seats(op_pass.plan) >= count:
         ends.append(op_pass.expires_at)
@@ -185,9 +224,10 @@ def _last_cover_end(mission: Mission, at: datetime) -> datetime:
     """When the host's cover for this mission last ran out before `at`; `at` if it never had one."""
     ends = list(mission.op_passes.filter(expires_at__lte=at).values_list("expires_at", flat=True))
     if mission.owner_id is not None:
-        ends += Subscription.objects.filter(
+        ended = Subscription.objects.filter(
             user_id=mission.owner_id, kind=Subscription.Kind.SUBSCRIPTION, expires_at__lte=at
-        ).values_list("expires_at", flat=True)
+        )
+        ends += [end for end in map(covers_until, ended) if end is not None and end <= at]
     return max(ends, default=at)
 
 

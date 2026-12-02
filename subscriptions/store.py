@@ -7,7 +7,9 @@ one row per subscription product (`store_ref` "sub:<product>") and one per Op Pa
 makes repeats and out-of-order delivery harmless. Access always comes from these rows.
 
 - A subscription covers its latest period: purchase date to expiry, stretched to the end of a
-  billing grace period (sharing stays on during grace), cut short at a refund.
+  billing grace period (sharing stays on during grace), cut short at a refund. While it is set
+  to renew (`renews`), its missions run on a short while past its end (see
+  `entitlements.RENEWAL_WAIT`), so a renewal that reaches us late never stops them.
 - An Op Pass is created unused (no expiry) and is never changed by a later sync, since starting
   a mission binds it. A refund, or the purchase vanishing from the customer, ends it now.
 - A store row the customer no longer has (moved to another account by a restore) ends now.
@@ -101,16 +103,17 @@ def _later(*values: datetime | None) -> datetime | None:
 
 def _end_now(row: Subscription, now: datetime) -> None:
     """End a store row now (a pass not yet used, too); one already over stays as it was."""
-    if row.expires_at is None or row.expires_at > now:
-        row.expires_at = now
-        row.save(update_fields=["expires_at"])
+    if row.expires_at is None or row.expires_at > now or row.renews:
+        row.expires_at = min(row.expires_at or now, now)
+        row.renews = False
+        row.save(update_fields=["expires_at", "renews"])
 
 
 def _note(entry: dict) -> str:
     return "RevenueCat sandbox" if entry.get("is_sandbox") else "RevenueCat"
 
 
-def _sync_subscription(user, key: str, entry: dict) -> str | None:
+def _sync_subscription(user, key: str, entry: dict, now: datetime) -> str | None:
     plan_id = entry.get("product_plan_identifier")
     product_id = f"{key}:{plan_id}" if plan_id else key
     sold, source = product(product_id), _source(entry.get("store", ""))
@@ -125,6 +128,14 @@ def _sync_subscription(user, key: str, entry: dict) -> str | None:
     if refunded_at is not None:
         expires_at = refunded_at if expires_at is None else min(expires_at, refunded_at)
     ref = f"sub:{key}"
+    # Set to renew: not cancelled (RevenueCat notes when auto-renew was turned off), not refunded,
+    # and not over. An expiry the store reports stops its missions at once.
+    renews = (
+        entry.get("unsubscribe_detected_at") is None
+        and refunded_at is None
+        and expires_at is not None
+        and expires_at > now
+    )
     values = {
         "plan": sold.plan,
         "source": source,
@@ -133,6 +144,7 @@ def _sync_subscription(user, key: str, entry: dict) -> str | None:
         "store_product_id": product_id,
         "store_transaction_id": str(entry.get("store_transaction_id") or ""),
         "note": _note(entry),
+        "renews": renews,
     }
     row = Subscription.objects.filter(user=user, store_ref=ref).first()
     if row is None:
@@ -183,7 +195,7 @@ def sync_customer(user, subscriber: dict, now: datetime | None = None) -> None:
         seen = set()
         for key, entry in (subscriber.get("subscriptions") or {}).items():
             if isinstance(entry, dict):
-                seen.add(_sync_subscription(user, key, entry))
+                seen.add(_sync_subscription(user, key, entry, now))
         for key, entries in (subscriber.get("non_subscriptions") or {}).items():
             seen.update(_sync_passes(user, key, entries))
         gone = Subscription.objects.filter(user=user, source__in=STORE_SOURCES).exclude(

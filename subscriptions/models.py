@@ -81,6 +81,15 @@ class Subscription(models.Model):
         blank=True,
         help_text="Store purchases: the store's transaction id.",
     )
+    renews = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Store subscriptions: set to renew when last synced (not cancelled, refunded or"
+            " over). Its missions then run on a short while past its end, until the renewal"
+            " arrives."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     note = models.TextField(blank=True)
 
