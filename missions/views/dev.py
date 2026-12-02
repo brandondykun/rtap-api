@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from core.schema import error_responses
 from missions import dev, sharing
 from missions.access import lock_owned_mission_or_error
+from missions.cover import sweep_uncovered
 from missions.serializers import DevFillSeatsSerializer, MissionSharingSerializer
 from subscriptions.views import DevOnlyView
 
@@ -66,4 +67,22 @@ class DevSeatsView(DevOnlyView):
         with transaction.atomic():
             mission = lock_owned_mission_or_error(request.user, mission_id)
             dev.remove_placeholders(mission)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DevSweepView(DevOnlyView):
+    @extend_schema(
+        tags=["Missions"],
+        summary="Take my uncovered missions off the server now (development only)",
+        description=(
+            "Runs the daily sweep of missions nobody pays for on the signed-in user's own"
+            " missions with no grace: each one their cover doesn't pay for comes off the server"
+            " now (`reason: not_covered`), and covered ones lose their `uncovered_since`. 404"
+            " when test grants are switched off."
+        ),
+        request=None,
+        responses={204: None, **error_responses(401, 403, 404)},
+    )
+    def post(self, request):
+        sweep_uncovered(user=request.user, grace_days=0)
         return Response(status=status.HTTP_204_NO_CONTENT)

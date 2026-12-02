@@ -1,12 +1,16 @@
+from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.exceptions import ApiError
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
 from missions import sharing
-from missions.access import visible_mission_or_404
+from missions.access import lock_owned_mission_or_error, visible_mission_or_404
+from missions.lifecycle import take_off_server
+from missions.models import MissionMember
 from missions.serializers import (
     MissionAddPassSerializer,
     MissionSharingSerializer,
@@ -104,3 +108,32 @@ class MissionEndView(APIView):
     )
     def post(self, request, mission_id):
         return _status(sharing.end_mission(request.user, mission_id))
+
+
+class MissionKeepOnDeviceView(APIView):
+    permission_classes = BASE_PERMISSIONS
+
+    @extend_schema(
+        tags=["Missions"],
+        summary="Keep a mission on this device only",
+        description=(
+            "Owner only (`not_mission_owner`). Takes a mission that was only ever synced (never"
+            " shared) off the server at once, with no grace: every device of the account gets"
+            " the owner's row as departing (`reason: kept_on_device`), copies the mission"
+            " locally and keeps it. Acknowledging that departure does not stop the sync, so the"
+            " account's other devices that come online in the next 30 days copy it too; then"
+            " it is removed from the server.\n\n"
+            "- **409 `mission_shared`:** the mission has been shared; delete it instead."
+        ),
+        request=None,
+        responses={204: None, **error_responses(401, 403, 404, 409)},
+    )
+    def post(self, request, mission_id):
+        with transaction.atomic():
+            mission = lock_owned_mission_or_error(request.user, mission_id)
+            if not mission.sync_only:
+                raise ApiError(
+                    "mission_shared", "This mission has been shared. Delete it instead.", 409
+                )
+            take_off_server(mission, MissionMember.Reason.KEPT_ON_DEVICE)
+        return Response(status=204)
