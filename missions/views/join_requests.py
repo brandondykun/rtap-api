@@ -16,7 +16,7 @@ from missions.access import (
     visible_mission_or_404,
 )
 from missions.membership import join_mission
-from missions.models import Mission, MissionJoinRequest, MissionMember
+from missions.models import Mission, MissionJoinRequest, MissionMember, normalize_join_code
 from missions.permissions import CanShare, require_callsign
 from missions.serializers import (
     InviteAcceptedSerializer,
@@ -95,7 +95,8 @@ class MyJoinRequestsView(ThrottledView):
         tags=["Join requests"],
         summary="Request to join a mission",
         description=(
-            "Send the join code from a mission's QR. An owner or a member (when the mission lets"
+            "Send a mission's join code, scanned from its QR or typed (8 characters; any case,"
+            " dashes and spaces ignored). An owner or a member (when the mission lets"
             " members invite) can then approve or decline. An unknown or reset code is 404"
             " `join_code_invalid`; an active member gets `already_member`, a pending request"
             " `already_requested`. Pending requests don't hold seats: seats are checked on"
@@ -110,7 +111,7 @@ class MyJoinRequestsView(ThrottledView):
         serializer = JoinRequestCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         require_callsign(request.user)
-        code = serializer.validated_data["code"].strip()
+        code = normalize_join_code(serializer.validated_data["code"])
         with transaction.atomic():
             mission_id = (
                 Mission.objects.filter(join_code=code, deleted_at__isnull=True)

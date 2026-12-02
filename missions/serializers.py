@@ -69,7 +69,11 @@ class ReceivedInviteSerializer(InviteSerializer):
 
 
 class JoinRequestCreateSerializer(serializers.Serializer):
-    code = serializers.CharField(max_length=128, help_text="The code in a mission's QR.")
+    code = serializers.CharField(
+        max_length=128,
+        help_text="The mission's join code, from its QR or typed (any case, dashes and spaces"
+        " ignored).",
+    )
 
 
 class JoinRequestSerializer(serializers.ModelSerializer):

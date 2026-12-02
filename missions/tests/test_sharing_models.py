@@ -11,7 +11,9 @@ def test_new_missions_get_distinct_join_codes():
     owner = make_user("a@example.com")
     one, two = make_mission(owner), make_mission(owner)
     assert one.join_code != two.join_code
-    assert len(one.join_code) >= 22
+    # Short enough to type, from characters that can't be mistaken for each other.
+    assert len(one.join_code) == 8
+    assert set(one.join_code) <= set("23456789ABCDEFGHJKMNPQRSTVWXYZ")
 
 
 def test_member_row_carries_public_id_callsign_and_owner_flag():

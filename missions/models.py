@@ -13,8 +13,20 @@ from .identity import shown_callsign, shown_rank
 # (per-field last-write times for conflict resolution) and left out of sync rules.
 
 
+# A mission's join code: short enough to read out or type (shown as K7MQ-4XRT), from letters
+# and digits that can't be mistaken for each other (no 0/O, 1/I/L, U). 30^8 codes; requests
+# are rate limited and still need approving.
+JOIN_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
+JOIN_CODE_LENGTH = 8
+
+
 def new_join_code() -> str:
-    return secrets.token_urlsafe(16)
+    return "".join(secrets.choice(JOIN_CODE_ALPHABET) for _ in range(JOIN_CODE_LENGTH))
+
+
+def normalize_join_code(text: str) -> str:
+    """A code as typed or scanned, as stored: any case, with or without its dash and spaces."""
+    return "".join(c for c in text.upper() if c.isalnum())
 
 
 class Mission(models.Model):

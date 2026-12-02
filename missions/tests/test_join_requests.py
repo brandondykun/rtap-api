@@ -71,6 +71,28 @@ def test_reset_code_is_join_code_invalid():
     assert not MissionJoinRequest.objects.exists()
 
 
+def test_a_typed_code_joins_in_any_case_with_its_dash_and_spaces():
+    owner, user = make_user("o@x.com"), make_user("u@x.com")
+    mission = make_mission(owner)
+    code = mission.join_code
+    typed = f" {code[:4].lower()}-{code[4:]} "
+    assert request_join(user, typed).status_code == 201
+    assert MissionJoinRequest.objects.get(mission=mission, user=user).state == "pending"
+
+
+def test_resetting_the_code_keeps_pending_requests():
+    """A reset stops new requests with the old code; those already sent still wait for an answer."""
+    owner, user = make_user("o@x.com"), make_user("u@x.com")
+    mission = make_mission(owner)
+    assert request_join(user, mission).status_code == 201
+    assert (
+        client_for(owner).post(f"/api/v1/missions/{mission.id}/join-code/reset/").status_code == 200
+    )
+    join_request = MissionJoinRequest.objects.get(mission=mission, user=user)
+    assert join_request.state == "pending"
+    assert answer(owner, mission, join_request, "approve").status_code == 200
+
+
 def test_deleted_mission_code_is_join_code_invalid():
     owner, user = make_user("o@x.com"), make_user("u@x.com")
     mission = make_mission(owner, members=[make_user("m@x.com")])
