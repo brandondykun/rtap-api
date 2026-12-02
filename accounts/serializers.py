@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import serializers
 
+from core.site_settings import get_site_settings
 from subscriptions.access import active_subscription, last_ended_at, op_passes
 from subscriptions.serializers import OpPassSerializer, SubscriptionSerializer
 
@@ -18,6 +19,10 @@ class UserSerializer(serializers.ModelSerializer):
     )
     op_passes = serializers.SerializerMethodField(
         help_text="The user's Op Passes, newest first: each covers one mission."
+    )
+    max_hosted_missions = serializers.SerializerMethodField(
+        help_text="Missions one host can keep on the server, running or stopped: sharing another "
+        "needs one deleted first."
     )
     subscription_ended_at = serializers.SerializerMethodField(
         help_text="When the user's most recent subscription that has ended ended; null if none has."
@@ -48,12 +53,17 @@ class UserSerializer(serializers.ModelSerializer):
             "subscription_ended_at",
             "op_passes",
             "live_locations",
+            "max_hosted_missions",
         ]
         read_only_fields = ["id", "email", "public_id", "date_joined"]
 
     @extend_schema_field(serializers.BooleanField())
     def get_live_locations(self, obj):
         return settings.LIVE_LOCATIONS_ENABLED
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_max_hosted_missions(self, obj):
+        return get_site_settings().max_hosted_missions
 
     @extend_schema_field(SubscriptionSerializer(allow_null=True))
     def get_subscription(self, obj):

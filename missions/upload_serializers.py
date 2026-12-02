@@ -25,6 +25,8 @@ MISSION_NOT_RUNNING = "mission_not_running"
 # A mission (or its rows) the server doesn't have, from someone with nothing to start it with:
 # no subscription and no unused Op Pass. The phone keeps it, on the phone only.
 NO_ENTITLEMENT = "no_entitlement"
+# A new mission from a host already at the site's limit (`max_hosted_missions`). The phone keeps it.
+MISSION_LIMIT = "mission_limit"
 SET_ASIDE_REASONS = (
     ROW_DELETED,
     MISSION_DELETED,
@@ -32,6 +34,7 @@ SET_ASIDE_REASONS = (
     EDITED_WHILE_LAPSED,
     MISSION_NOT_RUNNING,
     NO_ENTITLEMENT,
+    MISSION_LIMIT,
 )
 BIGINT_MAX = 2**63 - 1
 INT_MIN, INT_MAX = -(2**31), 2**31 - 1

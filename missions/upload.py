@@ -17,7 +17,7 @@ from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
-from subscriptions.entitlements import can_share_new_mission, edit_counts
+from subscriptions.entitlements import at_mission_limit, can_share_new_mission, edit_counts
 
 from . import deleted_rows, events
 from .access import is_owner
@@ -38,6 +38,7 @@ from .sharing import note_activity
 from .upload_serializers import (
     LINKED_ROW_DELETED,
     MISSION_DELETED,
+    MISSION_LIMIT,
     MISSION_NOT_RUNNING,
     NO_ENTITLEMENT,
     ROW_DELETED,
@@ -110,12 +111,19 @@ def set_aside_if_not_running(ctx: Context, index: int, mission: Mission, at_ms: 
 
 def set_aside_if_cannot_share(ctx: Context, index: int, mission_id) -> bool:
     """Set aside an operation on a mission the server has never had (not here, never deleted)
-    when the user has nothing to start one with (no subscription, no unused Op Pass): sharing a
-    mission is paid, so a free account can't put one on the server. The app checks first and
-    keeps the mission on the phone; returns whether it was set aside."""
-    if deleted_rows.find(mission_id) is not None or can_share_new_mission(ctx.user):
+    when the user can't put a new one on the server: they have nothing to start it with (no
+    subscription, no unused Op Pass: `no_entitlement`, sharing is paid), or they already host
+    `max_hosted_missions` (`mission_limit`). The app checks first and keeps the mission on the
+    phone; returns whether it was set aside."""
+    if deleted_rows.find(mission_id) is not None:
         return False
-    ctx.set_aside_operation(index, NO_ENTITLEMENT, mission_id)
+    if not can_share_new_mission(ctx.user):
+        reason = NO_ENTITLEMENT
+    elif at_mission_limit(ctx.user):
+        reason = MISSION_LIMIT
+    else:
+        return False
+    ctx.set_aside_operation(index, reason, mission_id)
     return True
 
 

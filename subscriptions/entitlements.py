@@ -137,6 +137,17 @@ def can_share_new_mission(user, at: datetime | None = None) -> bool:
     return active_subscription(user, at) is not None or unused_passes(user).exists()
 
 
+def hosted_missions(user) -> int:
+    """The missions the user hosts on the server, running or stopped (deleted ones don't count)."""
+    return Mission.objects.filter(owner=user, deleted_at__isnull=True).count()
+
+
+def at_mission_limit(user) -> bool:
+    """Whether the user already hosts `max_hosted_missions` missions: a new one stays on their
+    device until they delete one. The app checks the same before sharing."""
+    return hosted_missions(user) >= get_site_settings().max_hosted_missions
+
+
 def hosting_subscription(user, at: datetime | None = None) -> Subscription | None:
     """The subscription that covers the user's missions at `at`: their active one, else a store
     one set to renew whose period ended less than RENEWAL_WAIT ago (its renewal may not have

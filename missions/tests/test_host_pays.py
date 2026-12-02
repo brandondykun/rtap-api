@@ -9,6 +9,7 @@ import pytest
 from django.utils import timezone
 
 from core.models import SiteSettings
+from core.site_settings import get_site_settings
 from missions.models import MapItem, Mission, MissionInvite, MissionMember, SetAsideOperation
 from subscriptions.entitlements import is_running
 from subscriptions.models import Subscription
@@ -91,6 +92,43 @@ def test_a_subscriber_shares_a_new_mission():
     user = make_user("a@x.com")
     assert upload(client_for(user), [_new_mission_op()]).status_code == 200
     assert Mission.objects.filter(owner=user).exists()
+
+
+def _set_mission_limit(limit):
+    site = get_site_settings()
+    site.max_hosted_missions = limit
+    site.save()
+
+
+def test_a_host_at_the_mission_limit_cannot_put_another_on_the_server():
+    """`max_hosted_missions` caps the missions one host keeps on the server, running or
+    stopped; a deleted one frees a place."""
+    _set_mission_limit(2)
+    user = make_user("a@x.com")
+    make_mission(user, started=False)
+    kept = make_mission(user, started=False)
+    mission_op = _new_mission_op()
+    rename = {"op": "PATCH", "type": "missions", "id": mission_op["id"], "data": {"name": "B"}}
+    response = upload(client_for(user), [mission_op, rename])
+    assert response.status_code == 200
+    assert response.json()["set_aside"] == [
+        {"index": i, "reason": "mission_limit"} for i in range(2)
+    ]
+    assert Mission.objects.filter(owner=user).count() == 2
+    # Missions joined don't count; deleting one of theirs makes room.
+    make_mission(make_user("b@x.com"), members=[user])
+    kept.deleted_at = timezone.now()
+    kept.save()
+    assert upload(client_for(user), [_new_mission_op()]).json()["set_aside"] == []
+    assert Mission.objects.filter(owner=user, deleted_at__isnull=True).count() == 2
+
+
+def test_a_free_user_at_the_limit_is_told_about_the_plan_first():
+    _set_mission_limit(1)
+    user = make_user("a@x.com", subscribed=False)
+    make_mission(user, started=False)
+    response = upload(client_for(user), [_new_mission_op()])
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "no_entitlement"}]
 
 
 def test_a_lapsed_host_still_edits_their_existing_mission():

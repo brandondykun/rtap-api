@@ -19,6 +19,7 @@ DEFAULT_TIER_SEATS = {"squad": 9, "platoon": 30, "company": 120, "battalion": 30
 MIN_EVENT_RETENTION_DAYS = 7
 DEFAULT_IDLE_END_HOURS = 24
 DEFAULT_OP_PASS_HOURS = 72
+DEFAULT_MAX_HOSTED_MISSIONS = 100
 
 # The rate strings DRF's SimpleRateThrottle parses: "<count>/<period>" (it reads the first letter).
 RATE_PATTERN = re.compile(r"^[1-9]\d*/(s|sec|second|m|min|minute|h|hour|d|day)$")
@@ -80,6 +81,12 @@ class SiteSettings(models.Model):
         db_default=DEFAULT_OP_PASS_HOURS,
         help_text="How long an Op Pass lasts from its mission's first start. At least 1.",
     )
+    max_hosted_missions = models.PositiveIntegerField(
+        default=DEFAULT_MAX_HOSTED_MISSIONS,
+        db_default=DEFAULT_MAX_HOSTED_MISSIONS,
+        help_text="Missions one host can keep on the server, running or stopped. At the limit, "
+        "a new one stays on the host's device until they delete one. At least 1.",
+    )
     max_upload_operations = models.PositiveIntegerField(
         default=DEFAULT_MAX_UPLOAD_OPERATIONS,
         help_text="Operations per upload. Can only be raised above the default.",
@@ -139,9 +146,9 @@ class SiteSettings(models.Model):
                 errors[f"{larger}_seats"] = f"More than {smaller.title()}."
         if self.squad_seats < MIN_MISSION_SEATS:
             errors["squad_seats"] = f"At least {MIN_MISSION_SEATS}."
-        for hours in ("idle_end_hours", "op_pass_hours"):
-            if getattr(self, hours) < 1:
-                errors[hours] = "At least 1."
+        for field in ("idle_end_hours", "op_pass_hours", "max_hosted_missions"):
+            if getattr(self, field) < 1:
+                errors[field] = "At least 1."
         if self.max_upload_operations < DEFAULT_MAX_UPLOAD_OPERATIONS:
             errors["max_upload_operations"] = f"At least {DEFAULT_MAX_UPLOAD_OPERATIONS:,}."
         if self.max_upload_bytes < DEFAULT_MAX_UPLOAD_BYTES:
