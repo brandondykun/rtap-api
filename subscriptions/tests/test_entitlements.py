@@ -8,6 +8,7 @@ from core.models import SiteSettings
 from missions.models import Mission
 from missions.tests.conftest import make_mission, make_user
 from subscriptions import entitlements
+from subscriptions.models import Subscription
 from subscriptions.tests.helpers import subscribe
 
 pytestmark = pytest.mark.django_db
@@ -68,9 +69,64 @@ def test_tier_seats_set_the_cap(owner):
     _refused_with(exc, "mission_full")
 
 
-def test_owner_edits_always_count(free):
-    mission = make_mission(free, started=False)
+def test_owner_edits_count_while_covered(owner):
+    mission = make_mission(owner, started=False)
     assert entitlements.edit_counts(mission, timezone.now(), owner=True)
+
+
+def test_owner_edits_need_cover(free):
+    mission = make_mission(free, started=False)
+    assert not entitlements.edit_counts(mission, timezone.now(), owner=True)
+
+
+def _op_pass(user, mission=None, *, hours=None):
+    now = timezone.now()
+    return Subscription.objects.create(
+        user=user,
+        plan="squad",
+        kind=Subscription.Kind.OP_PASS,
+        mission=mission,
+        starts_at=now,
+        expires_at=now + timedelta(hours=hours) if hours is not None else None,
+    )
+
+
+def test_covered_by_subscription(owner):
+    mission = make_mission(owner)
+    _stop(mission, ended_at=timezone.now())
+    assert entitlements.is_covered(mission)
+
+
+def test_covered_by_running_pass(free):
+    mission = make_mission(free, started=False)
+    _stop(mission, started_at=timezone.now(), last_activity_at=timezone.now())
+    _op_pass(free, mission, hours=4)
+    assert entitlements.is_covered(mission)
+    assert not entitlements.is_covered(mission, timezone.now() + timedelta(hours=5))
+
+
+def test_not_covered_after_lapse(free):
+    subscription = subscribe(free, minutes=10)
+    mission = make_mission(free)
+    _stop(mission, ended_at=timezone.now())
+    subscription.expires_at = timezone.now() - timedelta(minutes=1)
+    subscription.save()
+    assert not entitlements.is_covered(mission)
+
+
+def test_unused_pass_covers_never_started(free):
+    """Start sharing with only a pass uploads the mission before /start/ binds the pass."""
+    mission = make_mission(free, started=False)
+    assert not entitlements.is_covered(mission)
+    _op_pass(free)
+    assert entitlements.is_covered(mission)
+
+
+def test_unused_pass_does_not_cover_a_started_mission(free):
+    mission = make_mission(free)
+    _stop(mission, ended_at=timezone.now())
+    _op_pass(free)
+    assert not entitlements.is_covered(mission)
 
 
 def test_member_edits_count_while_running(owner):

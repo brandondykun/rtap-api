@@ -31,6 +31,8 @@ SHARING_STATES = (NOT_STARTED, ENDED, IDLE, LAPSED, RUNNING)
 
 MISSION_NOT_RUNNING = "mission_not_running"
 MISSION_NOT_RUNNING_DETAIL = "This mission isn't running. Its host needs to start it first."
+# The owner's edit to a mission nothing pays for (`is_covered`): set aside, the mission is frozen.
+NOT_COVERED = "not_covered"
 
 
 @dataclass(frozen=True)
@@ -83,15 +85,29 @@ def require_can_join(mission: Mission) -> None:
 
 def edit_counts(mission: Mission, at: datetime, *, owner: bool) -> bool:
     """Whether an uploaded edit made at `at` (the device's time) applies; False means it is set
-    aside. The owner's edits always count. A member's count while the mission runs, and when
-    they were made during its latest run (offline edits that arrive after it stopped)."""
+    aside. The owner's count while the mission is covered (`is_covered`, checked now: a mission
+    nothing pays for is frozen). A member's count while the mission runs, and when they were made
+    during its latest run (offline edits that arrive after it stopped)."""
     if owner:
-        return True
+        return is_covered(mission)
     now = timezone.now()
     if is_running(mission, now):
         return True
     stopped = run_stopped_at(mission, now)
     return stopped is not None and mission.started_at <= at <= stopped
+
+
+def is_covered(mission: Mission, at: datetime | None = None) -> bool:
+    """Whether something pays for keeping this mission on the server at `at`: its owner's
+    subscription (`hosting_subscription`), or the Op Pass bound to it while that lasts. A mission
+    never started is also covered by an unused Op Pass of its owner's: sharing with only a pass
+    uploads the mission and its rows before `/start/` binds the pass."""
+    at = at or timezone.now()
+    if mission.owner_id is not None and hosting_subscription(mission.owner, at) is not None:
+        return True
+    if mission.started_at is not None:
+        return covering_pass(mission, at) is not None
+    return mission.owner_id is not None and unused_passes(mission.owner_id).exists()
 
 
 def tier_seats(plan: str) -> int:

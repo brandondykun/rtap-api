@@ -27,6 +27,9 @@ MISSION_NOT_RUNNING = "mission_not_running"
 NO_ENTITLEMENT = "no_entitlement"
 # A new mission from a host already at the site's limit (`max_hosted_missions`). The phone keeps it.
 MISSION_LIMIT = "mission_limit"
+# The owner's edit to a mission nothing pays for (no subscription, no Op Pass lasting on it): the
+# mission is frozen on the server. Same value as `entitlements.NOT_COVERED`.
+NOT_COVERED = "not_covered"
 SET_ASIDE_REASONS = (
     ROW_DELETED,
     MISSION_DELETED,
@@ -35,6 +38,7 @@ SET_ASIDE_REASONS = (
     MISSION_NOT_RUNNING,
     NO_ENTITLEMENT,
     MISSION_LIMIT,
+    NOT_COVERED,
 )
 BIGINT_MAX = 2**63 - 1
 INT_MIN, INT_MAX = -(2**31), 2**31 - 1
@@ -244,7 +248,11 @@ class SetAsideSerializer(serializers.Serializer):
             "Why it wasn't applied: row_deleted (the row is gone), mission_deleted (its mission"
             " is gone, or you deleted it), linked_row_deleted (a link's item or overlay is gone),"
             " edited_while_lapsed (a mission you don't own was edited while your subscription"
-            " had ended)."
+            " had ended; no longer given), mission_not_running (a mission you don't own wasn't"
+            " running, and the edit wasn't made during its latest run), no_entitlement (a new"
+            " mission from someone with no subscription or unused Op Pass), mission_limit (a new"
+            " mission from a host already at the site's limit), not_covered (your own mission"
+            " isn't covered by a subscription or an Op Pass, so it is frozen on the server)."
         ),
     )
 

@@ -41,6 +41,7 @@ from .upload_serializers import (
     MISSION_LIMIT,
     MISSION_NOT_RUNNING,
     NO_ENTITLEMENT,
+    NOT_COVERED,
     ROW_DELETED,
     MapItemDataSerializer,
     MapItemOverlayDataSerializer,
@@ -99,13 +100,15 @@ class Context:
 
 
 def set_aside_if_not_running(ctx: Context, index: int, mission: Mission, at_ms: int) -> bool:
-    """Set aside a member's edit (not the owner's) to a mission that isn't running, unless it
-    was made (`at_ms`, client milliseconds) during the mission's latest run. True when it was
-    set aside."""
+    """Set aside an edit that doesn't count (`edit_counts`). The owner's: when nothing covers the
+    mission (`not_covered`). A member's: when the mission isn't running, unless it was made
+    (`at_ms`, client milliseconds) during its latest run (`mission_not_running`). True when it
+    was set aside."""
     at = datetime.fromtimestamp(at_ms / 1000, tz=UTC)
-    if edit_counts(mission, at, owner=is_owner(ctx.user, mission)):
+    owner = is_owner(ctx.user, mission)
+    if edit_counts(mission, at, owner=owner):
         return False
-    ctx.set_aside_operation(index, MISSION_NOT_RUNNING, mission.pk)
+    ctx.set_aside_operation(index, NOT_COVERED if owner else MISSION_NOT_RUNNING, mission.pk)
     return True
 
 
@@ -335,6 +338,8 @@ class MissionHandler(TableHandler):
             self.log_write(
                 ctx, mission, mission, events.CREATED, create_time(values, ctx.now_ms), written
             )
+            return
+        if set_aside_if_not_running(ctx, index, mission, at):
             return
         name = mission.name
         written = apply_fields(mission, self._values(values), at)

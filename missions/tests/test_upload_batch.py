@@ -276,6 +276,7 @@ def test_set_aside_reason_is_an_enum():
         "mission_not_running",
         "no_entitlement",
         "mission_limit",
+        "not_covered",
     }
     schemas = SchemaGenerator().get_schema(request=None, public=True)["components"]["schemas"]
     ref = schemas["SetAside"]["properties"]["reason"]
