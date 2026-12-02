@@ -101,8 +101,10 @@ def take_off_server(mission: Mission, reason: str) -> None:
     """Take a mission off the server for everyone (`reason`: `not_covered` or `kept_on_device`).
 
     Soft deletes it, never a hard delete, even with only the owner as a member: pending invites
-    and join requests go, and every member row, the owner's included, becomes departing with
-    `reason` and a fresh departure token, so each device copies the mission. Those rows keep
+    and join requests go, and every active member row, the owner's included, becomes departing
+    with `reason` and a fresh departure token, so each device copies the mission (a row already
+    departing keeps its own reason and token, so a copy made under it isn't made twice). Those
+    rows keep
     syncing for ENDED_DAYS whatever the devices acknowledge (`COPY_WINDOW_REASONS`); the daily
     prune then removes them and the mission. Already deleted: nothing happens.
     """
@@ -116,7 +118,9 @@ def take_off_server(mission: Mission, reason: str) -> None:
         locked.save(update_fields=["deleted_at"])
         locked.invites.all().delete()
         locked.join_requests.all().delete()
-        for member in locked.members.select_related("user"):
+        for member in locked.members.filter(state=MissionMember.State.ACTIVE).select_related(
+            "user"
+        ):
             token = record_departure(locked, member.user, reason)
             MissionMember.objects.filter(pk=member.pk).update(
                 state=MissionMember.State.DEPARTING,

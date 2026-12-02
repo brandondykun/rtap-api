@@ -95,6 +95,32 @@ def test_take_off_server_never_hard_deletes(lapsed):
     assert (row.user_id, row.state, row.departure_reason) == (lapsed.pk, "departing", "not_covered")
 
 
+def test_take_off_server_leaves_departing_rows_alone(lapsed):
+    from missions.lifecycle import remove_member
+
+    a, b = make_user("a@example.com"), make_user("b@example.com")
+    mission = ended_mission(lapsed, members=[a, b])
+    remove_member(mission, MissionMember.objects.get(mission=mission, user=a), force=False)
+    before = MissionMember.objects.get(mission=mission, user=a)
+    departure = MissionDeparture.objects.get(mission=mission, user=a)
+    take_off_server(mission, "not_covered")
+    row = MissionMember.objects.get(mission=mission, user=a)
+    assert (row.state, row.departure_reason, row.departure_token, row.departed_at) == (
+        "departing",
+        "removed",
+        before.departure_token,
+        before.departed_at,
+    )
+    after = MissionDeparture.objects.get(mission=mission, user=a)
+    assert (after.reason, after.token, after.at, after.keep_copy) == (
+        departure.reason,
+        departure.token,
+        departure.at,
+        departure.keep_copy,
+    )
+    assert MissionMember.objects.get(mission=mission, user=b).departure_reason == "not_covered"
+
+
 def test_ack_keeps_row_for_copy_window(lapsed):
     a = make_user("a@example.com")
     mission = ended_mission(lapsed, members=[a])
