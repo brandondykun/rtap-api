@@ -11,7 +11,7 @@ from missions.lifecycle import take_off_server
 from missions.models import Mission, MissionDeparture, MissionInvite, MissionMember
 from subscriptions.tests.helpers import subscribe
 
-from .conftest import client_for, make_mission, make_user
+from .conftest import client_for, make_mission, make_user, upload
 
 pytestmark = pytest.mark.django_db
 
@@ -216,3 +216,16 @@ def test_sweep_command(lapsed):
     call_command("sweep_uncovered_missions", stdout=out)
     assert "0" in out.getvalue()
     assert Mission.objects.get(owner=lapsed).uncovered_since is not None
+
+
+@pytest.mark.parametrize("reason", ["not_covered", "kept_on_device"])
+def test_upload_after_take_off_says_why(lapsed, reason):
+    mission = ended_mission(lapsed)
+    take_off_server(mission, reason)
+    token = MissionMember.objects.get(mission=mission, user=lapsed).departure_token
+    op = {"op": "PATCH", "type": "missions", "id": str(mission.id), "data": {"name": "New"}}
+    response = upload(client_for(lapsed), [op])
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "mission_departing"
+    assert (body["data"]["reason"], body["data"]["token"]) == (reason, str(token))

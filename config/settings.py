@@ -428,6 +428,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "ErrorCodeEnum": "core.schema.ERROR_CODES",
         "SetAsideReasonEnum": "missions.upload_serializers.SET_ASIDE_REASONS",
+        "DepartureReasonEnum": "missions.models.MissionDeparture.Reason",
         # Sync upload operation components pin op and type to one value each.
         "UploadOpPutEnum": ["PUT"],
         "UploadOpPatchEnum": ["PATCH"],
