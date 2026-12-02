@@ -488,3 +488,13 @@ def test_concurrent_mission_create_applies_as_edit(monkeypatch):
     assert mission.name == "New"
     assert Mission.objects.count() == 1
     assert MissionMember.objects.filter(mission=mission).count() == 1
+
+
+def test_upload_creates_sync_only():
+    user = make_user("so@x.com")
+    mission_id = uuid.uuid4()
+    res = upload(client_for(user), [put(mission_id, "Bridge", t=1000)])
+    assert res.status_code == 200, res.json()
+    mission = Mission.objects.get(pk=mission_id)
+    assert mission.sync_only is True
+    assert mission.uncovered_since is None

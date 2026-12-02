@@ -653,3 +653,14 @@ def test_seat_fields_follow_the_plan_and_the_pass(host):
     subscription.save()
     mission.refresh_from_db()
     assert mission.plan_seats == 120
+
+
+def test_start_clears_sync_only(host):
+    mission = make_mission(host, started=False)
+    assert mission.sync_only is True
+    sharing.start_mission(host, mission.pk)
+    mission.refresh_from_db()
+    assert mission.sync_only is False
+    sharing.end_mission(host, mission.pk)
+    mission.refresh_from_db()
+    assert mission.sync_only is False

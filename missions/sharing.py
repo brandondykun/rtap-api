@@ -152,11 +152,19 @@ def start_mission(host: User, mission_id, op_pass_id=None) -> Mission:
             raise _over_seat_cap(players, seats)
         mission.started_at = now
         mission.ended_at = None
+        mission.sync_only = False
         mission.last_activity_at = now
         mission.runs_until = entitlements.compute_runs_until(mission, now)
         _set_seats(mission, now)
         mission.save(
-            update_fields=["started_at", "ended_at", "last_activity_at", "runs_until", *SEAT_FIELDS]
+            update_fields=[
+                "started_at",
+                "ended_at",
+                "sync_only",
+                "last_activity_at",
+                "runs_until",
+                *SEAT_FIELDS,
+            ]
         )
         return mission
 

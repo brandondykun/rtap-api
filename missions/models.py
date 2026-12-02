@@ -48,6 +48,10 @@ class Mission(models.Model):
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     runs_until = models.DateTimeField(null=True, blank=True)
+    # On the server only to sync its owner's devices; never shared yet (cleared by start).
+    sync_only = models.BooleanField(default=True)
+    # Since when its owner's cover no longer holds it on the server (personal cloud sync).
+    uncovered_since = models.DateTimeField(null=True, blank=True)
     # Its seats, synced so every phone shows "members / seats" without asking: the host's
     # subscription tier's (empty without one), and the Op Pass's on it until `pass_until`. The
     # seats now are the larger of the two that still apply (entitlements.mission_seats). Written
@@ -177,6 +181,8 @@ class MissionMember(models.Model):
     class Reason(models.TextChoices):
         REMOVED = "removed"
         MISSION_DELETED = "mission_deleted"
+        NOT_COVERED = "not_covered"
+        KEPT_ON_DEVICE = "kept_on_device"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="members")
@@ -293,6 +299,8 @@ class MissionDeparture(models.Model):
         MISSION_DELETED = "mission_deleted"
         LEFT = "left"
         FORCE_REMOVED = "force_removed"
+        NOT_COVERED = "not_covered"
+        KEPT_ON_DEVICE = "kept_on_device"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="departures")
