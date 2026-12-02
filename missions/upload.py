@@ -2,8 +2,9 @@
 
 Every operation is checked against the membership rules. A refused operation raises a 422
 `ApiError` with `data={"index": i}`, which rolls the whole batch back; the view then stores the
-raw body (`store_refusal`) so nothing the device sent is lost. Operations that only failed
-because another member got there first are set aside (stored) and the rest of the batch applies.
+raw body (`store_refusal`) so nothing the device sent is lost. Operations that can't apply for a
+reason the device can show (another member got there first, the mission isn't running or nothing
+pays for it, ...) are set aside (stored, with that reason) and the rest of the batch applies.
 
 Each table has a `TableHandler` in `HANDLERS`.
 """

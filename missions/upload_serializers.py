@@ -27,8 +27,8 @@ MISSION_NOT_RUNNING = "mission_not_running"
 NO_ENTITLEMENT = "no_entitlement"
 # A new mission from a host already at the site's limit (`max_hosted_missions`). The phone keeps it.
 MISSION_LIMIT = "mission_limit"
-# The owner's edit to a mission nothing pays for (no subscription, no Op Pass lasting on it): the
-# mission is frozen on the server. Same value as `entitlements.NOT_COVERED`.
+# The owner's edit to a mission nothing pays for (`entitlements.edit_counts`): the mission is
+# frozen on the server.
 NOT_COVERED = "not_covered"
 SET_ASIDE_REASONS = (
     ROW_DELETED,
@@ -259,7 +259,8 @@ class SetAsideSerializer(serializers.Serializer):
 
 class UploadResponseSerializer(serializers.Serializer):
     set_aside = SetAsideSerializer(
-        many=True, help_text="Operations not applied because another member got there first."
+        many=True,
+        help_text="Operations not applied, each with its reason; the rest of the batch applied.",
     )
 
 

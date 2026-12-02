@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
             field=models.PositiveIntegerField(
                 db_default=30,
                 default=30,
-                help_text="Days a synced personal mission stays on the server after its owner's subscription ends, before it is removed. At least 1.",
+                help_text="Days any mission kept on the server with nothing paying for it stays there, counted from when the daily sweep stamps it, before it is removed. At least 1.",
             ),
         ),
     ]

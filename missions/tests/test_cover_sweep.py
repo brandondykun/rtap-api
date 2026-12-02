@@ -229,3 +229,92 @@ def test_upload_after_take_off_says_why(lapsed, reason):
     body = response.json()
     assert body["code"] == "mission_departing"
     assert (body["data"]["reason"], body["data"]["token"]) == (reason, str(token))
+
+
+def unused_pass(user):
+    from subscriptions.models import Subscription
+
+    return Subscription.objects.create(
+        user=user, plan="squad", kind=Subscription.Kind.OP_PASS, starts_at=timezone.now()
+    )
+
+
+def test_sweep_ignores_an_unused_pass(lapsed):
+    """An unused Op Pass keeps edits landing but never keeps a mission on the server."""
+    mission = make_mission(lapsed, started=False)
+    unused_pass(lapsed)
+    t = timezone.now()
+    assert sweep_uncovered(t) == 0
+    mission.refresh_from_db()
+    assert mission.uncovered_since == t
+    op = {"op": "PATCH", "type": "missions", "id": str(mission.id), "data": {"name": "Still"}}
+    response = upload(client_for(lapsed), [op])
+    assert response.status_code == 200
+    assert response.json()["set_aside"] == []
+    assert sweep_uncovered(t + timedelta(days=31)) == 1
+    mission.refresh_from_db()
+    assert mission.deleted_at is not None
+
+
+def test_take_off_rechecks_cover_inside_the_lock(lapsed, monkeypatch):
+    """A purchase that lands while the sweep runs keeps the mission on the server."""
+    mission = ended_mission(lapsed)
+    subscribe(lapsed)
+    monkeypatch.setattr("missions.cover.is_paid_for", lambda mission, at=None: False)
+    assert sweep_uncovered(grace_days=0) == 0
+    mission.refresh_from_db()
+    assert mission.deleted_at is None
+    assert MissionMember.objects.get(mission=mission).state == "active"
+
+
+def test_cover_back_clears_the_stamp_without_a_sweep(lapsed):
+    started = ended_mission(lapsed)
+    personal = make_mission(lapsed, started=False)
+    sweep_uncovered()
+    for mission in (started, personal):
+        mission.refresh_from_db()
+        assert mission.uncovered_since is not None
+    subscribe(lapsed)
+    for mission in (started, personal):
+        mission.refresh_from_db()
+        assert mission.uncovered_since is None
+
+
+def test_sweep_goes_on_past_a_failing_mission(lapsed, monkeypatch):
+    first, second = ended_mission(lapsed), ended_mission(lapsed)
+    real = take_off_server
+    calls = []
+
+    def flaky(mission, reason):
+        calls.append(mission.pk)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return real(mission, reason)
+
+    monkeypatch.setattr("missions.cover.take_off_server", flaky)
+    assert sweep_uncovered(grace_days=0) == 1
+    deleted = Mission.objects.filter(pk__in=[first.pk, second.pk], deleted_at__isnull=False)
+    assert deleted.count() == 1
+
+
+def test_lapsed_owner_can_still_delete(lapsed):
+    mission = ended_mission(lapsed)
+    sweep_uncovered()
+    op = {"op": "DELETE", "type": "missions", "id": str(mission.id), "data": {}}
+    response = upload(client_for(lapsed), [op])
+    assert response.status_code == 200
+    assert response.json()["set_aside"] == []
+    assert not Mission.objects.filter(pk=mission.pk, deleted_at__isnull=True).exists()
+
+
+def test_keep_on_device_refused_once_started():
+    """Started counts as shared even if sync_only was never cleared."""
+    owner = make_user("o@example.com")
+    mission = make_mission(owner)
+    assert Mission.objects.get(pk=mission.pk).sync_only is True
+    response = keep(owner, mission)
+    assert response.status_code == 409
+    assert response.json()["code"] == "mission_shared"
+    assert response.json()["detail"] == "This mission has been shared, so it stays in the cloud."
+    mission.refresh_from_db()
+    assert mission.deleted_at is None

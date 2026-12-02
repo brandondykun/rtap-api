@@ -255,8 +255,16 @@ def note_activity(mission_ids, at: datetime | None = None) -> None:
 def host_cover_changed(host_id) -> None:
     """The host's subscription or an Op Pass of theirs changed: their started missions'
     `runs_until` follows (a renewal extends it, an end brings it forward, a new grant can restart a
-    lapsed run), and every started mission's seats (an ended one's too: members still see them)."""
+    lapsed run), and every started mission's seats (an ended one's too: members still see them).
+    Any of their missions stamped `uncovered_since` that is paid for again
+    (`entitlements.is_paid_for`) is cleared at once, without waiting for the daily sweep."""
     at = timezone.now()
+    stamped = Mission.objects.filter(
+        owner_id=host_id, deleted_at__isnull=True, uncovered_since__isnull=False
+    )
+    for mission in stamped:
+        if entitlements.is_paid_for(mission, at):
+            Mission.objects.filter(pk=mission.pk).update(uncovered_since=None)
     missions = Mission.objects.filter(
         owner_id=host_id, started_at__isnull=False, deleted_at__isnull=True
     )

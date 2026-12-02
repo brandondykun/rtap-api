@@ -13,6 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from live import hooks as live_hooks
+from subscriptions import entitlements
 
 from . import events, sharing
 from .models import Mission, MissionDeparture, MissionMember
@@ -97,7 +98,7 @@ def delete_mission(mission: Mission, actor=None, *, occurred_at: int | None = No
         locked.members.filter(user_id=locked.owner_id).delete()
 
 
-def take_off_server(mission: Mission, reason: str) -> None:
+def take_off_server(mission: Mission, reason: str) -> bool:
     """Take a mission off the server for everyone (`reason`: `not_covered` or `kept_on_device`).
 
     Soft deletes it, never a hard delete, even with only the owner as a member: pending invites
@@ -106,12 +107,16 @@ def take_off_server(mission: Mission, reason: str) -> None:
     departing keeps its own reason and token, so a copy made under it isn't made twice). Those
     rows keep
     syncing for ENDED_DAYS whatever the devices acknowledge (`COPY_WINDOW_REASONS`); the daily
-    prune then removes them and the mission. Already deleted: nothing happens.
+    prune then removes them and the mission. Already deleted: nothing happens. For `not_covered`
+    the cover is checked again under the lock (`entitlements.is_paid_for`), so a purchase that
+    lands during a sweep keeps the mission. True when it was taken off.
     """
     with transaction.atomic():
         locked = _lock(mission.pk)
         if locked is None or locked.deleted_at is not None:
-            return
+            return False
+        if reason == MissionMember.Reason.NOT_COVERED and entitlements.is_paid_for(locked):
+            return False
         live_hooks.mission_ended(locked.pk)
         now = timezone.now()
         locked.deleted_at = now
@@ -128,6 +133,7 @@ def take_off_server(mission: Mission, reason: str) -> None:
                 departed_at=now,
                 departure_token=token,
             )
+    return True
 
 
 def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor=None) -> None:

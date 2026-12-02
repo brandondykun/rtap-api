@@ -31,8 +31,6 @@ SHARING_STATES = (NOT_STARTED, ENDED, IDLE, LAPSED, RUNNING)
 
 MISSION_NOT_RUNNING = "mission_not_running"
 MISSION_NOT_RUNNING_DETAIL = "This mission isn't running. Its host needs to start it first."
-# The owner's edit to a mission nothing pays for (`is_covered`): set aside, the mission is frozen.
-NOT_COVERED = "not_covered"
 
 
 @dataclass(frozen=True)
@@ -108,6 +106,18 @@ def is_covered(mission: Mission, at: datetime | None = None) -> bool:
     if mission.started_at is not None:
         return covering_pass(mission, at) is not None
     return mission.owner_id is not None and unused_passes(mission.owner_id).exists()
+
+
+def is_paid_for(mission: Mission, at: datetime | None = None) -> bool:
+    """Whether something pays for keeping this mission on the server at `at`, for the daily
+    sweep (`missions.cover`): its owner's subscription (`hosting_subscription`), or, started,
+    the Op Pass bound to it while that lasts. Unlike `is_covered`, an unused Op Pass doesn't
+    count: it would keep every never-started mission on the server for as long as it goes
+    unused."""
+    at = at or timezone.now()
+    if mission.owner_id is not None and hosting_subscription(mission.owner, at) is not None:
+        return True
+    return mission.started_at is not None and covering_pass(mission, at) is not None
 
 
 def tier_seats(plan: str) -> int:

@@ -49,7 +49,7 @@ class Mission(models.Model):
     ended_at = models.DateTimeField(null=True, blank=True)
     runs_until = models.DateTimeField(null=True, blank=True)
     # On the server only to sync its owner's devices; never shared yet (cleared by start).
-    sync_only = models.BooleanField(default=True)
+    sync_only = models.BooleanField(default=True, db_default=True)
     # Since when its owner's cover no longer holds it on the server (personal cloud sync).
     uncovered_since = models.DateTimeField(null=True, blank=True)
     # Its seats, synced so every phone shows "members / seats" without asking: the host's

@@ -123,7 +123,8 @@ class MissionKeepOnDeviceView(APIView):
             " locally and keeps it. Acknowledging that departure does not stop the sync, so the"
             " account's other devices that come online in the next 30 days copy it too; then"
             " it is removed from the server.\n\n"
-            "- **409 `mission_shared`:** the mission has been shared; delete it instead."
+            "- **409 `mission_shared`:** the mission has been shared (or started), so it stays in"
+            " the cloud."
         ),
         request=None,
         responses={204: None, **error_responses(401, 403, 404, 409)},
@@ -131,9 +132,11 @@ class MissionKeepOnDeviceView(APIView):
     def post(self, request, mission_id):
         with transaction.atomic():
             mission = lock_owned_mission_or_error(request.user, mission_id)
-            if not mission.sync_only:
+            if not mission.sync_only or mission.started_at is not None:
                 raise ApiError(
-                    "mission_shared", "This mission has been shared. Delete it instead.", 409
+                    "mission_shared",
+                    "This mission has been shared, so it stays in the cloud.",
+                    409,
                 )
             take_off_server(mission, MissionMember.Reason.KEPT_ON_DEVICE)
         return Response(status=204)

@@ -91,8 +91,8 @@ class SiteSettings(models.Model):
     uncovered_grace_days = models.PositiveIntegerField(
         default=DEFAULT_UNCOVERED_GRACE_DAYS,
         db_default=DEFAULT_UNCOVERED_GRACE_DAYS,
-        help_text="Days a synced personal mission stays on the server after its owner's "
-        "subscription ends, before it is removed. At least 1.",
+        help_text="Days any mission kept on the server with nothing paying for it stays there, "
+        "counted from when the daily sweep stamps it, before it is removed. At least 1.",
     )
     max_upload_operations = models.PositiveIntegerField(
         default=DEFAULT_MAX_UPLOAD_OPERATIONS,
