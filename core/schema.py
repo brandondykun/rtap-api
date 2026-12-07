@@ -1,6 +1,8 @@
 from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 
+from missions.models import MissionDeparture
+
 # Every `code` an error response can carry. The app's generated client switches on these, so
 # a new code is a contract change: add it here when you start raising it.
 ERROR_CODES = (
@@ -70,7 +72,8 @@ class ErrorDataSerializer(serializers.Serializer):
         help_text="With a refused upload (422): the position of the refused operation, when known.",
     )
     reason = serializers.ChoiceField(
-        choices=["removed", "mission_deleted", "left", "force_removed"],
+        # The departure reasons (MissionDeparture.Reason), one enum with the departures list's.
+        choices=MissionDeparture.Reason.choices,
         required=False,
         help_text=(
             "With mission_departing: why the user is departing. With force_removed the device"

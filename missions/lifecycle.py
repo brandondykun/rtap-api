@@ -13,11 +13,17 @@ from django.db import transaction
 from django.utils import timezone
 
 from live import hooks as live_hooks
+from subscriptions import entitlements
 
-from . import events
+from . import events, sharing
 from .models import Mission, MissionDeparture, MissionMember
 
 ENDED_DAYS = 30
+
+# Departing rows kept for ENDED_DAYS whatever their devices acknowledge: the mission came off
+# the server for its whole account (not paid for, or kept on the device), so every device of
+# every member that comes online in that time copies it. The daily prune removes them.
+COPY_WINDOW_REASONS = (MissionMember.Reason.NOT_COVERED, MissionMember.Reason.KEPT_ON_DEVICE)
 
 
 def has_recent_departures(mission: Mission) -> bool:
@@ -92,6 +98,44 @@ def delete_mission(mission: Mission, actor=None, *, occurred_at: int | None = No
         locked.members.filter(user_id=locked.owner_id).delete()
 
 
+def take_off_server(mission: Mission, reason: str) -> bool:
+    """Take a mission off the server for everyone (`reason`: `not_covered` or `kept_on_device`).
+
+    Soft deletes it, never a hard delete, even with only the owner as a member: pending invites
+    and join requests go, and every active member row, the owner's included, becomes departing
+    with `reason` and a fresh departure token, so each device copies the mission (a row already
+    departing keeps its own reason and token, so a copy made under it isn't made twice). Those
+    rows keep
+    syncing for ENDED_DAYS whatever the devices acknowledge (`COPY_WINDOW_REASONS`); the daily
+    prune then removes them and the mission. Already deleted: nothing happens. For `not_covered`
+    the cover is checked again under the lock (`entitlements.is_paid_for`), so a purchase that
+    lands during a sweep keeps the mission. True when it was taken off.
+    """
+    with transaction.atomic():
+        locked = _lock(mission.pk)
+        if locked is None or locked.deleted_at is not None:
+            return False
+        if reason == MissionMember.Reason.NOT_COVERED and entitlements.is_paid_for(locked):
+            return False
+        live_hooks.mission_ended(locked.pk)
+        now = timezone.now()
+        locked.deleted_at = now
+        locked.save(update_fields=["deleted_at"])
+        locked.invites.all().delete()
+        locked.join_requests.all().delete()
+        for member in locked.members.filter(state=MissionMember.State.ACTIVE).select_related(
+            "user"
+        ):
+            token = record_departure(locked, member.user, reason)
+            MissionMember.objects.filter(pk=member.pk).update(
+                state=MissionMember.State.DEPARTING,
+                departure_reason=reason,
+                departed_at=now,
+                departure_token=token,
+            )
+    return True
+
+
 def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor=None) -> None:
     """Force deletes the row; otherwise the member departs and keeps a read-only copy coming.
     `actor` (default the owner) is logged as having removed them."""
@@ -113,12 +157,15 @@ def remove_member(mission: Mission, member: MissionMember, *, force: bool, actor
         live_hooks.member_left(locked.pk, member.user.public_id)
         if force:
             member.delete()
-            return
-        member.state = MissionMember.State.DEPARTING
-        member.departure_reason = MissionMember.Reason.REMOVED
-        member.departed_at = timezone.now()
-        member.departure_token = token
-        member.save(update_fields=["state", "departure_reason", "departed_at", "departure_token"])
+        else:
+            member.state = MissionMember.State.DEPARTING
+            member.departure_reason = MissionMember.Reason.REMOVED
+            member.departed_at = timezone.now()
+            member.departure_token = token
+            member.save(
+                update_fields=["state", "departure_reason", "departed_at", "departure_token"]
+            )
+        sharing.players_changed(locked.pk)
 
 
 def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
@@ -140,6 +187,7 @@ def leave_mission(mission: Mission, user, *, token, keep_copy: bool) -> bool:
         record_departure(
             locked, user, MissionDeparture.Reason.LEFT, token=token, keep_copy=keep_copy
         )
+        sharing.players_changed(locked.pk)
         return True
 
 
@@ -148,14 +196,17 @@ def acknowledge_departure(user, mission_id) -> None:
     user was re-invited and rejoined) is left alone.
 
     Not logged: the membership already ended (and was logged) when the member was removed or
-    the mission deleted; this only lets the departing device stop receiving the mission."""
+    the mission deleted; this only lets the departing device stop receiving the mission.
+
+    A row departing for a reason in `COPY_WINDOW_REASONS` is kept: the account's other devices
+    may still need the mission, and the daily prune removes it after ENDED_DAYS."""
     with transaction.atomic():
         mission = _lock(mission_id)
         if mission is None:
             return
         MissionMember.objects.filter(
             mission=mission, user=user, state=MissionMember.State.DEPARTING
-        ).delete()
+        ).exclude(departure_reason__in=COPY_WINDOW_REASONS).delete()
         if (
             mission.deleted_at is not None
             and not mission.members.exists()

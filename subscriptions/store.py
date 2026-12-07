@@ -7,16 +7,20 @@ one row per subscription product (`store_ref` "sub:<product>") and one per Op Pa
 makes repeats and out-of-order delivery harmless. Access always comes from these rows.
 
 - A subscription covers its latest period: purchase date to expiry, stretched to the end of a
-  billing grace period (sharing stays on during grace), cut short at a refund.
+  billing grace period (sharing stays on during grace), cut short at a refund. While it is set
+  to renew (`renews`), its missions run on a short while past its end (see
+  `entitlements.RENEWAL_WAIT`), so a renewal that reaches us late never stops them.
 - An Op Pass is created unused (no expiry) and is never changed by a later sync, since starting
   a mission binds it. A refund, or the purchase vanishing from the customer, ends it now.
 - A store row the customer no longer has (moved to another account by a restore) ends now.
 """
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -60,6 +64,16 @@ SOURCES = {
     "mac_app_store": Subscription.Source.APP_STORE,
     "play_store": Subscription.Source.PLAY_STORE,
 }
+# RevenueCat's Test Store (purchases on a development build, no real store): only where test
+# grants are on, so a Test Store purchase never gives access in production.
+TEST_STORE = "test_store"
+
+
+def _source(store: str):
+    if store == TEST_STORE:
+        return Subscription.Source.TEST_STORE if settings.SUBSCRIPTION_TEST_GRANTS else None
+    return SOURCES.get(store)
+
 
 REFUND = "CUSTOMER_SUPPORT"
 
@@ -67,6 +81,16 @@ REFUND = "CUSTOMER_SUPPORT"
 def product(product_id: str) -> Product | None:
     """What a product id sells; a Google Play id may carry its base plan (rtap.squad:monthly)."""
     return PRODUCTS.get(product_id) or PRODUCTS.get(product_id.split(":", 1)[0])
+
+
+PERIODS = ("monthly", "annual")
+
+
+def period(product_id: str) -> str | None:
+    """How often a store subscription renews (rtap.squad.monthly, rtap.squad:annual); None for
+    anything else (a grant, a pass)."""
+    end = re.split(r"[.:]", product_id)[-1] if product_id else ""
+    return end if end in PERIODS else None
 
 
 def _when(value) -> datetime | None:
@@ -79,19 +103,20 @@ def _later(*values: datetime | None) -> datetime | None:
 
 def _end_now(row: Subscription, now: datetime) -> None:
     """End a store row now (a pass not yet used, too); one already over stays as it was."""
-    if row.expires_at is None or row.expires_at > now:
-        row.expires_at = now
-        row.save(update_fields=["expires_at"])
+    if row.expires_at is None or row.expires_at > now or row.renews:
+        row.expires_at = min(row.expires_at or now, now)
+        row.renews = False
+        row.save(update_fields=["expires_at", "renews"])
 
 
 def _note(entry: dict) -> str:
     return "RevenueCat sandbox" if entry.get("is_sandbox") else "RevenueCat"
 
 
-def _sync_subscription(user, key: str, entry: dict) -> str | None:
+def _sync_subscription(user, key: str, entry: dict, now: datetime) -> str | None:
     plan_id = entry.get("product_plan_identifier")
     product_id = f"{key}:{plan_id}" if plan_id else key
-    sold, source = product(product_id), SOURCES.get(entry.get("store", ""))
+    sold, source = product(product_id), _source(entry.get("store", ""))
     starts_at = _when(entry.get("purchase_date"))
     if sold is None or sold.kind != Kind.SUBSCRIPTION or source is None or starts_at is None:
         logger.warning("Store subscription %s (%s) not mirrored", product_id, entry.get("store"))
@@ -103,6 +128,14 @@ def _sync_subscription(user, key: str, entry: dict) -> str | None:
     if refunded_at is not None:
         expires_at = refunded_at if expires_at is None else min(expires_at, refunded_at)
     ref = f"sub:{key}"
+    # Set to renew: not cancelled (RevenueCat notes when auto-renew was turned off), not refunded,
+    # and not over. An expiry the store reports stops its missions at once.
+    renews = (
+        entry.get("unsubscribe_detected_at") is None
+        and refunded_at is None
+        and expires_at is not None
+        and expires_at > now
+    )
     values = {
         "plan": sold.plan,
         "source": source,
@@ -111,6 +144,7 @@ def _sync_subscription(user, key: str, entry: dict) -> str | None:
         "store_product_id": product_id,
         "store_transaction_id": str(entry.get("store_transaction_id") or ""),
         "note": _note(entry),
+        "renews": renews,
     }
     row = Subscription.objects.filter(user=user, store_ref=ref).first()
     if row is None:
@@ -129,7 +163,7 @@ def _sync_passes(user, key: str, entries) -> list[str]:
         return []
     refs = []
     for entry in entries if isinstance(entries, list) else []:
-        source = SOURCES.get(entry.get("store", ""))
+        source = _source(entry.get("store", ""))
         bought_at = _when(entry.get("purchase_date"))
         if not entry.get("id") or source is None or bought_at is None:
             continue
@@ -161,7 +195,7 @@ def sync_customer(user, subscriber: dict, now: datetime | None = None) -> None:
         seen = set()
         for key, entry in (subscriber.get("subscriptions") or {}).items():
             if isinstance(entry, dict):
-                seen.add(_sync_subscription(user, key, entry))
+                seen.add(_sync_subscription(user, key, entry, now))
         for key, entries in (subscriber.get("non_subscriptions") or {}).items():
             seen.update(_sync_passes(user, key, entries))
         gone = Subscription.objects.filter(user=user, source__in=STORE_SOURCES).exclude(
@@ -169,6 +203,11 @@ def sync_customer(user, subscriber: dict, now: datetime | None = None) -> None:
         )
         for row in gone:
             _end_now(row, now)
+
+
+def refresh_customer(user) -> None:
+    """Fetch the user's purchases from RevenueCat and mirror them (raises RevenueCatError)."""
+    sync_customer(user, fetch_subscriber(user.public_id))
 
 
 def _customer_ids(event: dict) -> set[str]:

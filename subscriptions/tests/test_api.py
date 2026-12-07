@@ -23,6 +23,7 @@ def test_me_subscription_active(auth_client, user):
         "source": "admin",
         "expires_at": sub.expires_at.isoformat().replace("+00:00", "Z"),
         "seats": 9,
+        "period": None,
     }
 
 

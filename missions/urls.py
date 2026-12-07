@@ -81,10 +81,22 @@ urlpatterns = [
         name="mission-start",
     ),
     path(
+        "missions/<uuid:mission_id>/op-pass/",
+        sharing.MissionAddPassView.as_view(),
+        name="mission-add-pass",
+    ),
+    path(
         "missions/<uuid:mission_id>/end/",
         sharing.MissionEndView.as_view(),
         name="mission-end",
     ),
+    path(
+        "missions/<uuid:mission_id>/keep-on-device/",
+        sharing.MissionKeepOnDeviceView.as_view(),
+        name="mission-keep-on-device",
+    ),
+    # Not per mission: the uuid converter keeps "dev" from matching missions/<uuid>/...
+    path("missions/dev/sweep/", dev.DevSweepView.as_view(), name="missions-dev-sweep"),
     path(
         "missions/<uuid:mission_id>/dev/idle/",
         dev.DevIdleView.as_view(),

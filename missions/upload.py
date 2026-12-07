@@ -2,8 +2,9 @@
 
 Every operation is checked against the membership rules. A refused operation raises a 422
 `ApiError` with `data={"index": i}`, which rolls the whole batch back; the view then stores the
-raw body (`store_refusal`) so nothing the device sent is lost. Operations that only failed
-because another member got there first are set aside (stored) and the rest of the batch applies.
+raw body (`store_refusal`) so nothing the device sent is lost. Operations that can't apply for a
+reason the device can show (another member got there first, the mission isn't running or nothing
+pays for it, ...) are set aside (stored, with that reason) and the rest of the batch applies.
 
 Each table has a `TableHandler` in `HANDLERS`.
 """
@@ -17,7 +18,7 @@ from django.db import IntegrityError, models, transaction
 
 from accounts.models import User
 from core.exceptions import ApiError
-from subscriptions.entitlements import can_share_new_mission, edit_counts
+from subscriptions.entitlements import at_mission_limit, can_share_new_mission, edit_counts
 
 from . import deleted_rows, events
 from .access import is_owner
@@ -38,8 +39,10 @@ from .sharing import note_activity
 from .upload_serializers import (
     LINKED_ROW_DELETED,
     MISSION_DELETED,
+    MISSION_LIMIT,
     MISSION_NOT_RUNNING,
     NO_ENTITLEMENT,
+    NOT_COVERED,
     ROW_DELETED,
     MapItemDataSerializer,
     MapItemOverlayDataSerializer,
@@ -98,24 +101,33 @@ class Context:
 
 
 def set_aside_if_not_running(ctx: Context, index: int, mission: Mission, at_ms: int) -> bool:
-    """Set aside a member's edit (not the owner's) to a mission that isn't running, unless it
-    was made (`at_ms`, client milliseconds) during the mission's latest run. True when it was
-    set aside."""
+    """Set aside an edit that doesn't count (`edit_counts`). The owner's: when nothing covers the
+    mission (`not_covered`). A member's: when the mission isn't running, unless it was made
+    (`at_ms`, client milliseconds) during its latest run (`mission_not_running`). True when it
+    was set aside."""
     at = datetime.fromtimestamp(at_ms / 1000, tz=UTC)
-    if edit_counts(mission, at, owner=is_owner(ctx.user, mission)):
+    owner = is_owner(ctx.user, mission)
+    if edit_counts(mission, at, owner=owner):
         return False
-    ctx.set_aside_operation(index, MISSION_NOT_RUNNING, mission.pk)
+    ctx.set_aside_operation(index, NOT_COVERED if owner else MISSION_NOT_RUNNING, mission.pk)
     return True
 
 
 def set_aside_if_cannot_share(ctx: Context, index: int, mission_id) -> bool:
     """Set aside an operation on a mission the server has never had (not here, never deleted)
-    when the user has nothing to start one with (no subscription, no unused Op Pass): sharing a
-    mission is paid, so a free account can't put one on the server. The app checks first and
-    keeps the mission on the phone; returns whether it was set aside."""
-    if deleted_rows.find(mission_id) is not None or can_share_new_mission(ctx.user):
+    when the user can't put a new one on the server: they have nothing to start it with (no
+    subscription, no unused Op Pass: `no_entitlement`, sharing is paid), or they already host
+    `max_hosted_missions` (`mission_limit`). The app checks first and keeps the mission on the
+    phone; returns whether it was set aside."""
+    if deleted_rows.find(mission_id) is not None:
         return False
-    ctx.set_aside_operation(index, NO_ENTITLEMENT, mission_id)
+    if not can_share_new_mission(ctx.user):
+        reason = NO_ENTITLEMENT
+    elif at_mission_limit(ctx.user):
+        reason = MISSION_LIMIT
+    else:
+        return False
+    ctx.set_aside_operation(index, reason, mission_id)
     return True
 
 
@@ -327,6 +339,8 @@ class MissionHandler(TableHandler):
             self.log_write(
                 ctx, mission, mission, events.CREATED, create_time(values, ctx.now_ms), written
             )
+            return
+        if set_aside_if_not_running(ctx, index, mission, at):
             return
         name = mission.name
         written = apply_fields(mission, self._values(values), at)

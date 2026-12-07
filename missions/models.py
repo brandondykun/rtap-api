@@ -13,8 +13,20 @@ from .identity import shown_callsign, shown_rank
 # (per-field last-write times for conflict resolution) and left out of sync rules.
 
 
+# A mission's join code: short enough to read out or type (shown as K7MQ-4XRT), from letters
+# and digits that can't be mistaken for each other (no 0/O, 1/I/L, U). 30^8 codes; requests
+# are rate limited and still need approving.
+JOIN_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
+JOIN_CODE_LENGTH = 8
+
+
 def new_join_code() -> str:
-    return secrets.token_urlsafe(16)
+    return "".join(secrets.choice(JOIN_CODE_ALPHABET) for _ in range(JOIN_CODE_LENGTH))
+
+
+def normalize_join_code(text: str) -> str:
+    """A code as typed or scanned, as stored: any case, with or without its dash and spaces."""
+    return "".join(c for c in text.upper() if c.isalnum())
 
 
 class Mission(models.Model):
@@ -36,6 +48,17 @@ class Mission(models.Model):
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     runs_until = models.DateTimeField(null=True, blank=True)
+    # On the server only to sync its owner's devices; never shared yet (cleared by start).
+    sync_only = models.BooleanField(default=True, db_default=True)
+    # Since when its owner's cover no longer holds it on the server (personal cloud sync).
+    uncovered_since = models.DateTimeField(null=True, blank=True)
+    # Its seats, synced so every phone shows "members / seats" without asking: the host's
+    # subscription tier's (empty without one), and the Op Pass's on it until `pass_until`. The
+    # seats now are the larger of the two that still apply (entitlements.mission_seats). Written
+    # with `runs_until` (sharing.refresh_cover).
+    plan_seats = models.PositiveIntegerField(null=True, blank=True)
+    pass_seats = models.PositiveIntegerField(null=True, blank=True)
+    pass_until = models.DateTimeField(null=True, blank=True)
     # Its last upload or live connection, written at most hourly (server-only).
     last_activity_at = models.DateTimeField(null=True, blank=True)
     created_by = models.CharField(max_length=9)
@@ -158,6 +181,8 @@ class MissionMember(models.Model):
     class Reason(models.TextChoices):
         REMOVED = "removed"
         MISSION_DELETED = "mission_deleted"
+        NOT_COVERED = "not_covered"
+        KEPT_ON_DEVICE = "kept_on_device"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="members")
@@ -274,6 +299,8 @@ class MissionDeparture(models.Model):
         MISSION_DELETED = "mission_deleted"
         LEFT = "left"
         FORCE_REMOVED = "force_removed"
+        NOT_COVERED = "not_covered"
+        KEPT_ON_DEVICE = "kept_on_device"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     mission = models.ForeignKey(Mission, on_delete=models.CASCADE, related_name="departures")

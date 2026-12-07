@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from missions.models import Mission
 from missions.sharing import start_mission
-from missions.tests.conftest import make_mission, make_user
+from missions.tests.conftest import client_for, make_mission, make_user
 from subscriptions import entitlements, store, store_fixtures
 from subscriptions import revenuecat as revenuecat_api
 from subscriptions.access import active_subscription
@@ -197,7 +197,7 @@ def test_an_op_pass_purchase_adds_one_unused_pass(api_client, revenuecat, buyer)
 def test_a_later_sync_leaves_a_used_pass_alone(api_client, revenuecat, buyer):
     deliver(api_client, revenuecat, "op_pass_purchase", buyer)
     mission = make_mission(buyer, started=False)
-    start_mission(buyer, mission.pk)
+    start_mission(buyer, mission.pk, op_pass_id=entitlements.unused_passes(buyer).get().pk)
     bound = Subscription.objects.get(mission=mission)
     deliver(api_client, revenuecat, "op_pass_purchase", buyer)
     bound.refresh_from_db()
@@ -216,7 +216,7 @@ def test_a_refunded_unused_pass_cannot_be_used(api_client, revenuecat, buyer):
 def test_a_refunded_pass_stops_its_mission(api_client, revenuecat, buyer):
     deliver(api_client, revenuecat, "op_pass_purchase", buyer)
     mission = make_mission(buyer, started=False)
-    start_mission(buyer, mission.pk)
+    start_mission(buyer, mission.pk, op_pass_id=entitlements.unused_passes(buyer).get().pk)
     deliver(api_client, revenuecat, "op_pass_refund", buyer)
     assert not entitlements.is_running(Mission.objects.get(pk=mission.pk))
 
@@ -330,11 +330,9 @@ def test_replay_command_is_local_only(buyer):
         call_command("replay_store_event", "squad_purchase", "--user", buyer.email)
 
 
-def test_replay_command_resyncs_from_revenuecat(revenuecat, buyer, monkeypatch):
-    from subscriptions.management.commands import replay_store_event
-
+def test_replay_command_resyncs_from_revenuecat(revenuecat, buyer):
     _, subscriber = store_fixtures.load("squad_purchase", user=buyer.public_id)
-    monkeypatch.setattr(replay_store_event, "fetch_subscriber", lambda _id: subscriber)
+    revenuecat.customers[buyer.public_id] = subscriber
     call_command("replay_store_event", "--resync", "--user", buyer.email, stdout=StringIO())
     assert active_subscription(buyer).plan == "squad"
 
@@ -403,3 +401,79 @@ def test_fetch_subscriber_reports_a_bad_answer(monkeypatch):
     monkeypatch.setattr(revenuecat_api, "urlopen", lambda request, timeout: _Response(b"[]"))
     with pytest.raises(RevenueCatError, match="no subscriber"):
         revenuecat_api.fetch_subscriber("ABC")
+
+
+REFRESH = "/api/v1/subscriptions/refresh/"
+
+
+@override_settings(REVENUECAT_API_KEY="sk_test")
+def test_refresh_mirrors_my_purchases_and_answers_the_profile(revenuecat, buyer):
+    _, subscriber = store_fixtures.load("squad_purchase", user=buyer.public_id)
+    revenuecat.customers[buyer.public_id] = subscriber
+    resp = client_for(buyer).post(REFRESH)
+    assert resp.status_code == 200
+    assert resp.json()["subscription"]["plan"] == "squad"
+    assert resp.json()["subscription"]["source"] == "app_store"
+    assert resp.json()["subscription"]["period"] == "monthly"
+    assert revenuecat.asked == [buyer.public_id]
+
+
+@override_settings(REVENUECAT_API_KEY="")
+def test_refresh_without_purchases_set_up_is_503(buyer):
+    resp = client_for(buyer).post(REFRESH)
+    assert resp.status_code == 503 and resp.json()["code"] == "purchases_unavailable"
+
+
+@override_settings(REVENUECAT_API_KEY="sk_test")
+def test_refresh_when_revenuecat_is_down_is_503(revenuecat, buyer):
+    resp = client_for(buyer).post(REFRESH)
+    assert resp.status_code == 503 and resp.json()["code"] == "store_unavailable"
+
+
+def test_refresh_needs_sign_in(api_client):
+    assert api_client.post(REFRESH).status_code == 401
+
+
+def _test_store_customer(user):
+    _, subscriber = store_fixtures.load("squad_purchase", user=user.public_id)
+    subscriber["subscriptions"]["rtap.squad.monthly"]["store"] = "test_store"
+    return subscriber
+
+
+@override_settings(SUBSCRIPTION_TEST_GRANTS=True)
+def test_test_store_purchases_count_in_development(buyer):
+    store.sync_customer(buyer, _test_store_customer(buyer))
+    assert active_subscription(buyer).source == "test_store"
+
+
+@override_settings(SUBSCRIPTION_TEST_GRANTS=False)
+def test_test_store_purchases_never_count_in_production(buyer):
+    store.sync_customer(buyer, _test_store_customer(buyer))
+    assert active_subscription(buyer) is None
+
+
+@pytest.mark.parametrize(
+    ("product_id", "expected"),
+    [
+        ("rtap.squad.monthly", "monthly"),
+        ("rtap.company.annual", "annual"),
+        ("rtap.platoon:annual", "annual"),
+        ("rtap.squad", None),
+        ("rtap.pass.squad", None),
+        ("", None),
+    ],
+)
+def test_period_comes_from_the_product(product_id, expected):
+    assert store.period(product_id) == expected
+
+
+@webhook_on
+def test_a_renewing_subscription_keeps_its_missions_running_past_its_period(
+    api_client, revenuecat, buyer
+):
+    """Set to renew, its missions run RENEWAL_WAIT past its end, for a renewal that comes late."""
+    deliver(api_client, revenuecat, "squad_purchase", buyer)
+    row = Subscription.objects.get(user=buyer, kind=Subscription.Kind.SUBSCRIPTION)
+    assert row.renews
+    mission = make_mission(buyer)
+    assert entitlements.cover_end(mission) == row.expires_at + entitlements.RENEWAL_WAIT

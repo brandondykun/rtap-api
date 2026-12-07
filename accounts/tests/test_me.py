@@ -1,6 +1,8 @@
 import pytest
 from django.urls import reverse
 
+from core.site_settings import get_site_settings
+
 
 def test_get_me_unconfirmed(api_client, unconfirmed_user):
     from accounts.sessions import start_session
@@ -96,3 +98,11 @@ def test_me_reports_live_locations_setting(auth_client, settings):
     assert auth_client.get(reverse("me")).json()["live_locations"] is False
     settings.LIVE_LOCATIONS_ENABLED = True
     assert auth_client.get(reverse("me")).json()["live_locations"] is True
+
+
+def test_me_reports_the_hosted_missions_limit(auth_client):
+    assert auth_client.get(reverse("me")).json()["max_hosted_missions"] == 100
+    site = get_site_settings()
+    site.max_hosted_missions = 5
+    site.save()
+    assert auth_client.get(reverse("me")).json()["max_hosted_missions"] == 5

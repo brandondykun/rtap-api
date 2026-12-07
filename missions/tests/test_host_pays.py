@@ -9,7 +9,9 @@ import pytest
 from django.utils import timezone
 
 from core.models import SiteSettings
+from core.site_settings import get_site_settings
 from missions.models import MapItem, Mission, MissionInvite, MissionMember, SetAsideOperation
+from subscriptions.entitlements import is_running
 from subscriptions.models import Subscription
 
 from .conftest import client_for, make_mission, make_user, upload
@@ -92,9 +94,45 @@ def test_a_subscriber_shares_a_new_mission():
     assert Mission.objects.filter(owner=user).exists()
 
 
-def test_a_lapsed_host_still_edits_their_existing_mission():
-    """Only a new server mission needs the entitlement: the host's own edits always count."""
-    owner = make_user("o@x.com", subscribed=False)
+def _set_mission_limit(limit):
+    site = get_site_settings()
+    site.max_hosted_missions = limit
+    site.save()
+
+
+def test_a_host_at_the_mission_limit_cannot_put_another_on_the_server():
+    """`max_hosted_missions` caps the missions one host keeps on the server, running or
+    stopped; a deleted one frees a place."""
+    _set_mission_limit(2)
+    user = make_user("a@x.com")
+    make_mission(user, started=False)
+    kept = make_mission(user, started=False)
+    mission_op = _new_mission_op()
+    rename = {"op": "PATCH", "type": "missions", "id": mission_op["id"], "data": {"name": "B"}}
+    response = upload(client_for(user), [mission_op, rename])
+    assert response.status_code == 200
+    assert response.json()["set_aside"] == [
+        {"index": i, "reason": "mission_limit"} for i in range(2)
+    ]
+    assert Mission.objects.filter(owner=user).count() == 2
+    # Missions joined don't count; deleting one of theirs makes room.
+    make_mission(make_user("b@x.com"), members=[user])
+    kept.deleted_at = timezone.now()
+    kept.save()
+    assert upload(client_for(user), [_new_mission_op()]).json()["set_aside"] == []
+    assert Mission.objects.filter(owner=user, deleted_at__isnull=True).count() == 2
+
+
+def test_a_free_user_at_the_limit_is_told_about_the_plan_first():
+    _set_mission_limit(1)
+    user = make_user("a@x.com", subscribed=False)
+    make_mission(user, started=False)
+    response = upload(client_for(user), [_new_mission_op()])
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "no_entitlement"}]
+
+
+def test_a_covered_host_edits_their_existing_mission():
+    owner = make_user("o@x.com")
     mission = make_mission(owner, started=False)
     now = int(time.time() * 1000)
     op = {
@@ -103,9 +141,101 @@ def test_a_lapsed_host_still_edits_their_existing_mission():
         "id": str(mission.pk),
         "data": {"name": "Renamed", "created_at": now, "updated_at": now},
     }
-    assert upload(client_for(owner), [op]).status_code == 200
+    assert upload(client_for(owner), [op]).json()["set_aside"] == []
     mission.refresh_from_db()
     assert mission.name == "Renamed"
+
+
+def _lapse(user):
+    Subscription.objects.filter(user=user).update(expires_at=timezone.now() - timedelta(days=1))
+
+
+def test_owner_edit_set_aside_when_not_covered():
+    now, owner, member, mission = _ran_and_ended()
+    _lapse(owner)
+    t = ms(now - timedelta(hours=7))
+    item = MapItem.objects.create(
+        id=uuid.uuid4(),
+        mission=mission,
+        kind="point",
+        geometry="{}",
+        sidc="1",
+        name="Bridge",
+        created_by="x",
+        created_at=t,
+        updated_at=t,
+    )
+    patch = {
+        "op": "PATCH",
+        "type": "map_items",
+        "id": str(item.id),
+        "data": {"name": "Changed", "updated_at": ms(now)},
+    }
+    response = upload(client_for(owner), [patch])
+    assert response.status_code == 200
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "not_covered"}]
+    item.refresh_from_db()
+    assert item.name == "Bridge"
+    stored = SetAsideOperation.objects.get()
+    assert (stored.reason, stored.mission_id) == ("not_covered", mission.pk)
+
+
+def test_owner_mission_put_set_aside_when_not_covered():
+    now, owner, member, mission = _ran_and_ended()
+    _lapse(owner)
+    op = {
+        "op": "PUT",
+        "type": "missions",
+        "id": str(mission.pk),
+        "data": {"name": "Renamed", "created_at": ms(now), "updated_at": ms(now)},
+    }
+    response = upload(client_for(owner), [op])
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "not_covered"}]
+    mission.refresh_from_db()
+    assert mission.name == "Op"
+
+
+def test_owner_mission_patch_and_new_rows_set_aside_when_not_covered():
+    now, owner, member, mission = _ran_and_ended()
+    _lapse(owner)
+    rename = {"op": "PATCH", "type": "missions", "id": str(mission.pk), "data": {"name": "B"}}
+    response = upload(client_for(owner), [rename, _put_item(mission, ms(now))])
+    assert response.json()["set_aside"] == [
+        {"index": 0, "reason": "not_covered"},
+        {"index": 1, "reason": "not_covered"},
+    ]
+    assert not MapItem.objects.filter(mission=mission).exists()
+
+
+def test_member_edit_reason_unchanged():
+    now, owner, member, mission = _ran_and_ended()
+    _lapse(owner)
+    response = upload(client_for(member), [_put_item(mission, ms(now))])
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "mission_not_running"}]
+
+
+def _new_mission_with_item():
+    mission_op = _new_mission_op()
+    item = _put_item(SimpleNamespace(id=mission_op["id"]), mission_op["data"]["created_at"])
+    return [mission_op, item]
+
+
+def test_a_subscribers_new_mission_and_its_rows_land():
+    user = make_user("a@x.com")
+    response = upload(client_for(user), _new_mission_with_item())
+    assert response.json()["set_aside"] == []
+    assert MapItem.objects.filter(mission__owner=user).count() == 1
+
+
+def test_an_unused_pass_holders_new_mission_and_its_rows_land():
+    """Start sharing with only a pass uploads the mission and its rows before /start/."""
+    user = make_user("a@x.com", subscribed=False)
+    Subscription.objects.create(
+        user=user, plan="squad", kind=Subscription.Kind.OP_PASS, starts_at=timezone.now()
+    )
+    response = upload(client_for(user), _new_mission_with_item())
+    assert response.json()["set_aside"] == []
+    assert MapItem.objects.filter(mission__owner=user).count() == 1
 
 
 def test_a_free_member_edits_a_running_mission():
@@ -176,17 +306,30 @@ def test_pending_invites_hold_no_seats():
     assert response.json()["data"] == {"players": 2, "seats": 2}
 
 
-def test_a_downgrade_keeps_everyone_but_blocks_joins():
-    owner = make_user("o@x.com")
-    members = [make_user(f"m{i}@x.com", subscribed=False) for i in range(3)]
-    mission = make_mission(owner, members=members)
-    SiteSettings(squad_seats=2).save()  # now 4 players on 2 seats
-    assert mission.members.count() == 4
-    late = make_user("late@x.com", subscribed=False)
-    invite = MissionInvite.objects.create(mission=mission, invited_user=late, invited_by=owner)
-    assert client_for(late).post(f"/api/v1/invites/{invite.id}/accept/").status_code == 409
+def test_a_downgrade_below_the_players_stops_the_mission_until_some_are_removed():
+    from missions import sharing
+    from missions.lifecycle import remove_member
+
+    owner = make_user("o@x.com")  # Squad: 9 seats
+    subscription = Subscription.objects.get(user=owner)
+    subscription.plan = Subscription.Plan.PLATOON
+    subscription.save()
+    members = [make_user(f"m{i}@x.com", subscribed=False) for i in range(11)]
+    mission = make_mission(owner, members=members)  # 12 players on Platoon's 30
+    sharing.host_cover_changed(owner.pk)
+    assert is_running(Mission.objects.get(pk=mission.pk))
+    # Down to Squad (the subscription's signal moves the mission's runs_until): it stops.
+    subscription.plan = Subscription.Plan.SQUAD
+    subscription.save()
+    mission.refresh_from_db()
+    assert not is_running(mission)
     response = upload(client_for(members[0]), [_put_item(mission, ms(timezone.now()))])
-    assert response.json()["set_aside"] == []  # still sharing
+    assert response.json()["set_aside"] == [{"index": 0, "reason": "mission_not_running"}]
+    start = client_for(owner).post(f"/api/v1/missions/{mission.id}/start/")
+    assert start.json()["code"] == "over_seat_cap"
+    for member in members[:3]:
+        remove_member(mission, mission.members.get(user=member), force=True)
+    assert client_for(owner).post(f"/api/v1/missions/{mission.id}/start/").json()["running"]
 
 
 def test_member_edit_after_the_mission_ended_is_set_aside():

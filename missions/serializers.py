@@ -5,6 +5,7 @@ from rest_framework import serializers
 from accounts.identity import normalize_callsign
 from accounts.serializers import PublicUserSerializer
 from subscriptions.entitlements import SHARING_STATES
+from subscriptions.models import Subscription
 
 from .models import MissionDeparture, MissionEvent, MissionInvite, MissionJoinRequest, MissionMember
 
@@ -68,7 +69,11 @@ class ReceivedInviteSerializer(InviteSerializer):
 
 
 class JoinRequestCreateSerializer(serializers.Serializer):
-    code = serializers.CharField(max_length=128, help_text="The code in a mission's QR.")
+    code = serializers.CharField(
+        max_length=128,
+        help_text="The mission's join code, from its QR or typed (any case, dashes and spaces"
+        " ignored).",
+    )
 
 
 class JoinRequestSerializer(serializers.ModelSerializer):
@@ -137,6 +142,30 @@ class MissionSharingSerializer(serializers.Serializer):
     )
     op_pass_expires_at = serializers.DateTimeField(
         allow_null=True, help_text="When the Op Pass used on this mission runs out."
+    )
+    op_pass_plan = serializers.ChoiceField(
+        choices=Subscription.Plan.choices,
+        allow_null=True,
+        help_text="The tier of the Op Pass used on this mission, while it lasts.",
+    )
+    op_pass_ends_sharing = serializers.BooleanField(
+        help_text="Running, and its Op Pass's end stops it: nothing else (the host's subscription)"
+        " covers its players after `op_pass_expires_at`.",
+    )
+
+
+class MissionStartSerializer(serializers.Serializer):
+    op_pass = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="One of the host's unused Op Passes to start with; empty: the subscription, or"
+        " else the smallest unused pass that fits.",
+    )
+
+
+class MissionAddPassSerializer(serializers.Serializer):
+    op_pass = serializers.UUIDField(
+        help_text="One of the host's unused Op Passes, bigger than now."
     )
 
 

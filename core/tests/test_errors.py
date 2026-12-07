@@ -139,3 +139,19 @@ def test_schema_error_data_is_typed(db):
     assert (due["type"], due["format"]) == ("string", "date-time")
     assert retry["type"] == "integer"
     assert "required" not in data
+
+
+def test_schema_error_data_reason_lists_every_departure_reason(db):
+    components = openapi_schema()["components"]["schemas"]
+    data_ref = components["Error"]["properties"]["data"]["$ref"].rsplit("/", 1)[-1]
+    reason = components[data_ref]["properties"]["reason"]
+    reason_ref = reason["allOf"][0]["$ref"].rsplit("/", 1)[-1]
+    assert reason_ref == "DepartureReasonEnum"  # the same enum as the departures list
+    assert set(components[reason_ref]["enum"]) == {
+        "removed",
+        "mission_deleted",
+        "left",
+        "force_removed",
+        "not_covered",
+        "kept_on_device",
+    }

@@ -30,6 +30,7 @@ class Subscription(models.Model):
         DEV = "dev", "Dev test grant"
         APP_STORE = "app_store", "App Store"
         PLAY_STORE = "play_store", "Google Play"
+        TEST_STORE = "test_store", "RevenueCat Test Store"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -80,6 +81,15 @@ class Subscription(models.Model):
         blank=True,
         help_text="Store purchases: the store's transaction id.",
     )
+    renews = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Store subscriptions: set to renew when last synced (not cancelled, refunded or"
+            " over). Its missions then run on a short while past its end, until the renewal"
+            " arrives."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     note = models.TextField(blank=True)
 
@@ -105,7 +115,11 @@ class Subscription(models.Model):
         return self.source in STORE_SOURCES
 
 
-STORE_SOURCES = (Subscription.Source.APP_STORE, Subscription.Source.PLAY_STORE)
+STORE_SOURCES = (
+    Subscription.Source.APP_STORE,
+    Subscription.Source.PLAY_STORE,
+    Subscription.Source.TEST_STORE,
+)
 
 
 class StoreEvent(models.Model):
