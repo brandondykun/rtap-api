@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://unpkg.com/@powersync/service-schema@latest/json-schema/powersync-config.json
+# PowerSync on App Platform (staging and production), built by powersync/Dockerfile. Local: service.yaml.
+# Every value comes from the app spec's env (only PS_ names can be read with !env). Setup: ../../docs/deploy.md.
+
+telemetry:
+  disable_telemetry_sharing: true
+
+replication:
+  connections:
+    - type: postgresql
+      # The replication user (powersync_role) on the app's database.
+      uri: !env PS_DATA_SOURCE_URI
+      sslmode: verify-full
+      cacert: !env PS_PG_CA
+
+storage:
+  type: postgresql
+  # The powersync_storage database on the same cluster.
+  uri: !env PS_STORAGE_URI
+  sslmode: verify-full
+  cacert: !env PS_PG_CA
+
+port: 8080
+
+sync_config:
+  path: sync-config.yaml
+
+client_auth:
+  # The API's public JWKS (its internal address would fail the API's allowed-hosts check).
+  jwks_uri: !env PS_JWKS_URI
+  # Only the sync pass audience: a normal access token (aud rtap) must not open sync.
+  audience: ["rtap-sync"]

@@ -1,0 +1,248 @@
+# DigitalOcean App Platform spec for STAGING: what preview builds of the app talk to. Turned on and off
+# with scripts/staging.sh up|down (App Platform's archive: no charge for its components while off; the
+# database cluster keeps running and keeps its data). Deploys from the staging branch.
+# Same as .do/app.yaml (production) except: the name and branch, its own database cluster, Valkey as a
+# container in the app instead of a managed cluster, test grants and live locations on. Keep the two in
+# step. First-time setup and the SECRET envs to set in the console: ../docs/deploy.md.
+name: rtap-api-staging
+region: nyc
+services:
+  - name: web
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: brandondykun/rtap-api
+      branch: staging
+      deploy_on_push: true
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    routes:
+      - path: /
+    health_check:
+      http_path: /api/v1/health/
+    envs:
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ${APP_DOMAIN}
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: ${APP_URL}
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: redis://valkey:6379/0
+      - key: DRF_NUM_PROXIES
+        value: "1"
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+        scope: RUN_TIME
+      - key: JWT_KEY_ID
+        value: rtap-1
+      # During a key change, publish the old public key so its tokens keep verifying:
+      # - key: JWT_PREVIOUS_PUBLIC_KEY
+      #   value: "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+      # - key: JWT_PREVIOUS_KEY_ID
+      #   value: rtap-0
+      - key: JWT_AUDIENCE
+        value: rtap
+      - key: JWT_ISSUER
+        value: rtap-api
+      - key: JWT_SYNC_AUDIENCE
+        value: rtap-sync
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+      # Staging: the dev menu's test subscriptions, Op Passes and lapses, and RevenueCat Test Store purchases.
+      - key: SUBSCRIPTION_TEST_GRANTS
+        value: "true"
+      # RevenueCat: the webhook's Authorization header value, and a secret API key (sk_...).
+      - key: REVENUECAT_WEBHOOK_AUTH
+        type: SECRET
+        scope: RUN_TIME
+      - key: REVENUECAT_API_KEY
+        type: SECRET
+        scope: RUN_TIME
+      # The PowerSync service (the powersync component, routed at /powersync); empty means sync
+      # isn't offered (503 sync_unavailable).
+      - key: POWERSYNC_URL
+        value: ${APP_URL}/powersync
+      # Live locations: on in staging (only testers use it; production waits for the Privacy update).
+      - key: LIVE_LOCATIONS_ENABLED
+        value: "true"
+      # Lifetimes use the defaults: AUTH_ACCESS_TOKEN_MINUTES=15, AUTH_REFRESH_INACTIVITY_DAYS=180,
+      # AUTH_REFRESH_GRACE_SECONDS=30, SYNC_TOKEN_MINUTES=5.
+      # Read when a user requests deletion (here, not in the purge job, which only deletes
+      # accounts already past their stored due date).
+      - key: ACCOUNT_DELETION_DAYS
+        value: "30"
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST
+        value: smtp.gmail.com
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USE_TLS
+        value: "true"
+      - key: EMAIL_HOST_USER
+        value: CHANGE-ME@example.com
+      - key: EMAIL_HOST_PASSWORD
+        type: SECRET
+      - key: DEFAULT_FROM_EMAIL
+        value: rtap <no-reply@example.com>
+      # CACHE_URL is unset on purpose: throttling uses the database cache table (createcachetable),
+      # which works across several web instances. Redis here is only for live locations.
+      # Change this to a less obvious path (keep the trailing slash).
+      - key: DJANGO_ADMIN_PATH
+        value: admin/
+  # The websocket server: same image and env as web, served by uvicorn, only /ws routed to it.
+  - name: live
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: brandondykun/rtap-api
+      branch: staging
+      deploy_on_push: true
+    run_command: uvicorn config.asgi:application --host 0.0.0.0 --port ${PORT:-8080}
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    routes:
+      # Keep the prefix: App Platform strips a route's path by default, so /ws/v1/live/ would
+      # reach uvicorn as /v1/live/ and match no websocket route.
+      - path: /ws
+        preserve_path_prefix: true
+    health_check:
+      port: 8080
+    envs:
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ${APP_DOMAIN}
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: ${APP_URL}
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: redis://valkey:6379/0
+      - key: DRF_NUM_PROXIES
+        value: "1"
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+        scope: RUN_TIME
+      - key: JWT_KEY_ID
+        value: rtap-1
+      - key: JWT_AUDIENCE
+        value: rtap
+      - key: JWT_ISSUER
+        value: rtap-api
+      - key: JWT_SYNC_AUDIENCE
+        value: rtap-sync
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+      - key: LIVE_LOCATIONS_ENABLED
+        value: "true"
+  # Valkey (Redis-compatible) for live locations: a plain container, no disk. Live data is short-lived, so
+  # losing it on archive or redeploy is harmless; it costs nothing while the app is archived.
+  - name: valkey
+    image:
+      registry_type: DOCKER_HUB
+      registry: valkey
+      repository: valkey
+      tag: 8-alpine
+    run_command: valkey-server --save "" --appendonly no
+    internal_ports:
+      - 6379
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    health_check:
+      port: 6379
+  # PowerSync (sync streams to the app): the official image with powersync/service.deploy.yaml baked in.
+  # App Platform strips the /powersync prefix, so the service sees /sync/stream etc. Setup: ../docs/deploy.md.
+  - name: powersync
+    dockerfile_path: powersync/Dockerfile
+    source_dir: powersync
+    github:
+      repo: brandondykun/rtap-api
+      branch: staging
+      deploy_on_push: true
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-1gb
+    routes:
+      - path: /powersync
+    health_check:
+      port: 8080
+    envs:
+      # The replication user's URI (powersync_role) on the rtap database.
+      - key: PS_DATA_SOURCE_URI
+        type: SECRET
+        scope: RUN_TIME
+      # PowerSync's own storage: the powersync_storage database on the same cluster.
+      - key: PS_STORAGE_URI
+        value: postgresql://${db.USERNAME}:${db.PASSWORD}@${db.HOSTNAME}:${db.PORT}/powersync_storage
+      - key: PS_PG_CA
+        value: ${db.CA_CERT}
+      - key: PS_JWKS_URI
+        value: ${APP_URL}/api/v1/auth/jwks.json
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=800
+jobs:
+  - name: migrate
+    kind: PRE_DEPLOY
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: brandondykun/rtap-api
+      branch: staging
+    run_command: sh -c "python manage.py migrate --noinput && python manage.py createcachetable"
+    envs:
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: redis://valkey:6379/0
+      # Settings refuse to load without a signing key, so every job needs it.
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+        scope: RUN_TIME
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+  # Daily: purge deleted accounts, prune old deleted-row ids and old events, end idle missions,
+  # take uncovered missions off the server.
+  - name: purge-deleted-accounts
+    kind: SCHEDULED
+    schedule:
+      cron: "17 3 * * *"
+      time_zone: UTC
+    dockerfile_path: Dockerfile
+    source_dir: /
+    github:
+      repo: brandondykun/rtap-api
+      branch: staging
+    run_command: sh -c "python manage.py purge_deleted_accounts; a=$?; python manage.py prune_deleted_rows; b=$?; python manage.py prune_events; c=$?; python manage.py end_idle_missions; d=$?; python manage.py sweep_uncovered_missions; e=$?; [ $a -eq 0 ] && [ $b -eq 0 ] && [ $c -eq 0 ] && [ $d -eq 0 ] && [ $e -eq 0 ]"
+    envs:
+      - key: DJANGO_SECRET_KEY
+        type: SECRET
+        scope: RUN_AND_BUILD_TIME
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        value: redis://valkey:6379/0
+      - key: JWT_PRIVATE_KEY
+        type: SECRET
+        scope: RUN_TIME
+      - key: JWT_ALLOW_DEV_KEY
+        value: "false"
+databases:
+  - name: db
+    engine: PG
+    production: true
+    cluster_name: rtap-staging-db

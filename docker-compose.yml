@@ -95,6 +95,7 @@ services:
 
   # Sync service; config in ./powersync (see powersync/README.md).
   powersync:
+    # Keep the version in step with powersync/Dockerfile (deployed).
     image: journeyapps/powersync-service:1.29.1
     command: ["start", "-r", "unified"]
     environment:
