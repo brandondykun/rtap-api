@@ -47,6 +47,8 @@ class PositionView(APIView):
             " 404 when not an active member, 409 `mission_not_running`, 429 `rate_limited` when"
             " sending faster than once a second per mission, 503 `live_unavailable` when live"
             " locations are off or unavailable."
+            " A `background` position (sent while the app is not in use) does not count as"
+            " mission activity."
         ),
         request=PositionSerializer,
         responses={204: None, **error_responses(400, 401, 404, 409, 429, 503)},
@@ -55,14 +57,19 @@ class PositionView(APIView):
         _require_enabled()
         mission = visible_mission_or_404(request.user, mission_id)
         can_share_live(request.user, mission).raise_if_refused(409)
-        note_activity([mission.pk])
         data = request.data if isinstance(request.data, dict) else {}
+        # The HTTP body is snake_case; the socket protocol's key is camelCase.
+        fields = {k: v for k, v in data.items() if k != "ack_stop"}
+        if "ack_stop" in data:
+            fields["ackStop"] = data["ack_stop"]
         try:
-            message = protocol.parse(json.dumps({**data, "type": "position"}))
+            message = protocol.parse(json.dumps({**fields, "type": "position"}))
         except (protocol.BadMessage, TypeError, ValueError):
             raise serializers.ValidationError(
                 {"non_field_errors": ["Not a valid position."]}
             ) from None
+        if message.source == "live":
+            note_activity([mission.pk])
         store = _store()
         now = _now_ms()
         position = Position(
@@ -72,6 +79,7 @@ class PositionView(APIView):
             accuracy=message.accuracy,
             at=protocol.clamped_at(message, now),
             received_ms=now,
+            source=message.source,
         )
         try:
             change = store.put(
@@ -83,6 +91,27 @@ class PositionView(APIView):
             )
         except RateLimited:
             raise ApiError("rate_limited", "Sending positions too fast.", 429) from None
+        if change is not None:
+            hooks.broadcast(str(mission.id), change)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(
+        tags=["Live"],
+        summary="Stop sharing this phone's position in this mission",
+        description=(
+            "Clears the calling session's live position in this mission only and tells its"
+            " members. Needs no subscription. 404 when not an active member, 503"
+            " `live_unavailable` when live locations are off or unavailable."
+        ),
+        request=None,
+        responses={204: None, **error_responses(401, 404, 503)},
+    )
+    def delete(self, request, mission_id):
+        _require_enabled()
+        mission = visible_mission_or_404(request.user, mission_id)
+        change = _store().stop(
+            str(mission.id), request.user.public_id, str(request.session_obj.id), _now_ms()
+        )
         if change is not None:
             hooks.broadcast(str(mission.id), change)
         return Response(status=status.HTTP_204_NO_CONTENT)

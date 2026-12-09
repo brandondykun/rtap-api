@@ -155,3 +155,66 @@ def test_endpoints_503_without_redis(monkeypatch, mission, bob):
     for response in (post, delete):
         assert response.status_code == 503
         assert response.json()["code"] == "live_unavailable"
+
+
+def test_background_post_does_not_note_activity(mission, bob, monkeypatch):
+    calls = []
+    monkeypatch.setattr(views, "note_activity", lambda ids: calls.append(ids))
+    client = client_for(bob)
+    response = client.post(url(mission), {**body(), "source": "background"}, format="json")
+    assert response.status_code == 204
+    assert calls == []
+    monkeypatch.setattr(views, "_now_ms", lambda: T + 2000)
+    assert client.post(url(mission), body(at=T + 2000), format="json").status_code == 204
+    assert len(calls) == 1
+
+
+def test_background_post_stored_as_background(mission, bob, live):
+    layer, channel = listen(mission)
+    response = client_for(bob).post(url(mission), {**body(), "source": "background"}, format="json")
+    assert response.status_code == 204
+    event = async_to_sync(layer.receive)(channel)
+    assert event["message"]["source"] == "background"
+    assert live.snapshot(str(mission.id), T)[0].position.source == "background"
+
+
+def test_post_bad_source_400(mission, bob):
+    bad = {**body(), "source": "satellite"}
+    assert client_for(bob).post(url(mission), bad, format="json").status_code == 400
+
+
+def test_post_accepts_ack_stop(mission, bob):
+    response = client_for(bob).post(url(mission), {**body(), "ack_stop": None}, format="json")
+    assert response.status_code == 204
+    response = client_for(bob).post(url(mission), {**body(), "ack_stop": "abc"}, format="json")
+    assert response.status_code in (204, 429)
+
+
+def test_delete_mission_position_clears_only_that_mission(alice, bob, mission, live):
+    other = make_mission(alice, members=[bob], name="Two")
+    client = client_for(bob)
+    assert client.post(url(mission), body(), format="json").status_code == 204
+    assert client.post(url(other), body(), format="json").status_code == 204
+    layer_a, channel_a = listen(mission)
+    layer_b, channel_b = listen(other)
+    assert client.delete(url(mission)).status_code == 204
+    event = async_to_sync(layer_a.receive)(channel_a)
+    assert event["message"] == {"type": "gone", "publicId": bob.public_id}
+    assert live.snapshot(str(mission.id), T) == []
+    assert [p.public_id for p in live.snapshot(str(other.id), T)] == [bob.public_id]
+    # nothing was broadcast to B
+    assert channel_b not in layer_b.channels or layer_b.channels[channel_b].empty()
+
+
+def test_delete_mission_position_not_member_404(mission):
+    stranger = make_user("eve@example.com")
+    response = client_for(stranger).delete(url(mission))
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+
+
+def test_delete_mission_position_503_when_off(mission, bob):
+    with override_settings(LIVE_LOCATIONS_ENABLED=False):
+        response = client_for(bob).delete(url(mission))
+    assert response.status_code == 503
+    assert response.json()["code"] == "live_unavailable"
