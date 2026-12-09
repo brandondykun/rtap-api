@@ -134,6 +134,12 @@ class MissionSharingSerializer(serializers.Serializer):
         help_text="While running: when it stops on its own (idle, or the host's plan ending). The"
         " same value syncs with the mission.",
     )
+    location_stopped_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When the owner last stopped everyone's location sharing; a phone's positions"
+        " are refused (409 `location_stopped`) until it sends this time as `ack_stop`. The same"
+        " value syncs with the mission.",
+    )
     players = serializers.IntegerField(help_text="Active members, the host included.")
     seats = serializers.IntegerField(
         allow_null=True,

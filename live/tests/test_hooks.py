@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC
 
 import pytest
 from channels.db import database_sync_to_async
@@ -11,6 +12,7 @@ from accounts.sessions import revoke, revoke_all, start_session
 from live import hooks
 from live.store import Position
 from missions import lifecycle
+from missions import sharing as mission_sharing
 from missions.models import MissionMember
 from missions.tests.conftest import make_mission, make_user
 
@@ -220,3 +222,36 @@ async def test_purged_member_is_cleared_and_closed(mission, alice, bob, store):
     assert await watcher.receive() == gone(bob)
     assert await phone.closed() in [(4003, "not_a_member"), (4002, "session_revoked")]
     assert store.snapshot(str(mission.id), T) == []
+
+
+async def test_stop_locations_wipes_positions_and_tells_phones(alice, bob, store):
+    carol = await database_sync_to_async(make_user)("carol@example.com")
+    mission = await database_sync_to_async(make_mission)(alice, members=[bob, carol])
+    mission_id = str(mission.id)
+    store.put(mission_id, bob.public_id, "s-bob", Position(1, 2, None, 3, T, T), T)
+    store.put(mission_id, carol.public_id, "s-carol", Position(4, 5, None, 6, T, T), T)
+    watcher = await joined(mission, (await pair(alice))[0])
+    bob_phone = await joined(mission, (await pair(bob))[0])
+
+    stopped = await database_sync_to_async(mission_sharing.stop_locations)(alice, mission.id)
+
+    at = stopped.location_stopped_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    told = {"type": "location_stopped", "at": at}
+    assert [await watcher.receive() for _ in range(3)] in (
+        [gone(bob), gone(carol), told],
+        [gone(carol), gone(bob), told],
+    )
+    # A phone never hears about its own person.
+    assert [await bob_phone.receive() for _ in range(2)] == [gone(carol), told]
+    assert store.snapshot(mission_id, T) == []
+    # Both stay connected.
+    await watcher.nothing()
+    await bob_phone.nothing()
+
+
+async def test_stop_locations_with_nobody_sharing_still_tells_phones(mission, alice, store):
+    watcher = await joined(mission, (await pair(alice))[0])
+    stopped = await database_sync_to_async(mission_sharing.stop_locations)(alice, mission.id)
+    at = stopped.location_stopped_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    assert await watcher.receive() == {"type": "location_stopped", "at": at}
+    await watcher.nothing()

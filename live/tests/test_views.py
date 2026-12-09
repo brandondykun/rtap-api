@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import fakeredis
 import pytest
 from asgiref.sync import async_to_sync
@@ -183,11 +185,45 @@ def test_post_bad_source_400(mission, bob):
     assert client_for(bob).post(url(mission), bad, format="json").status_code == 400
 
 
-def test_post_accepts_ack_stop(mission, bob):
-    response = client_for(bob).post(url(mission), {**body(), "ack_stop": None}, format="json")
+STOPPED = datetime(2026, 12, 9, 10, 0, 0, 123456, tzinfo=UTC)
+STOPPED_ISO = "2026-12-09T10:00:00.123456Z"
+
+
+def stop_locations(mission):
+    Mission.objects.filter(pk=mission.pk).update(location_stopped_at=STOPPED)
+
+
+def test_post_ack_stop_ignored_until_a_stop(mission, bob, monkeypatch):
+    client = client_for(bob)
+    response = client.post(url(mission), {**body(), "ack_stop": None}, format="json")
     assert response.status_code == 204
-    response = client_for(bob).post(url(mission), {**body(), "ack_stop": "abc"}, format="json")
-    assert response.status_code in (204, 429)
+    monkeypatch.setattr(views, "_now_ms", lambda: T + 2000)
+    response = client.post(url(mission), {**body(T + 2000), "ack_stop": "abc"}, format="json")
+    assert response.status_code == 204
+
+
+def test_post_without_ack_refused_after_stop(mission, bob, live):
+    stop_locations(mission)
+    client = client_for(bob)
+    for ack in (None, "abc", "2026-12-09T10:00:00.123455Z"):
+        extra = {} if ack is None else {"ack_stop": ack}
+        response = client.post(url(mission), {**body(), **extra}, format="json")
+        assert response.status_code == 409, ack
+        assert response.json()["code"] == "location_stopped"
+        assert response.json()["data"] == {"stopped_at": STOPPED_ISO}
+    assert live.snapshot(str(mission.id), T) == []
+    response = client.post(url(mission), {**body(), "ack_stop": STOPPED_ISO}, format="json")
+    assert response.status_code == 204
+    assert [p.public_id for p in live.snapshot(str(mission.id), T)] == [bob.public_id]
+
+
+@pytest.mark.parametrize(
+    "ack", ["2026-12-09T10:00:00.123456+00:00", "2026-12-09 10:00:00.123456Z", "2026-12-10T00:00Z"]
+)
+def test_post_with_ack_at_or_after_stop_accepted(mission, bob, ack):
+    stop_locations(mission)
+    response = client_for(bob).post(url(mission), {**body(), "ack_stop": ack}, format="json")
+    assert response.status_code == 204
 
 
 def test_delete_mission_position_clears_only_that_mission(alice, bob, mission, live):

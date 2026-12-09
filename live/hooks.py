@@ -1,9 +1,10 @@
 """Ending access clears positions.
 
-The lifecycle code (leaving, removal, mission deletion, ended sessions) calls these. Each one runs
-after the surrounding transaction commits (so a rolled-back change clears nothing), does nothing
-while ``LIVE_LOCATIONS_ENABLED`` is off, and never raises: a Redis or channel layer failure is
-logged, not allowed to break the operation that called it. (The consumer's periodic access
+The lifecycle code (leaving, removal, mission deletion, ended sessions, the owner stopping
+everyone's location sharing) calls these. Each one runs after the surrounding transaction commits
+(so a rolled-back change clears nothing), does nothing while ``LIVE_LOCATIONS_ENABLED`` is off,
+and never raises: a Redis or channel layer failure is logged, not allowed to break the operation
+that called it. (The consumer's periodic access
 re-check still closes such a phone within a minute.)
 
 Phones are closed through the mission's group with a ``live.close`` message carrying ``missionId``
@@ -100,6 +101,30 @@ def _mission_ended(mission_id):
     finally:
         # Every phone closing is what makes the apps drop their teammates' markers.
         _close_mission_phones(mission_id, protocol.NOT_A_MEMBER)
+
+
+def locations_stopped(mission_id, stopped_at):
+    """The owner stopped everyone's location sharing: clear every position, tell the mission's
+    phones who is gone, then send each open phone ``location_stopped`` (they stay connected)."""
+    _run(_locations_stopped, str(mission_id), stopped_at)
+
+
+def _locations_stopped(mission_id, stopped_at):
+    from .consumers import SEND_MESSAGE, mission_group
+
+    try:
+        for change in get_store().clear_mission(mission_id):
+            _broadcast(mission_id, change)
+    finally:
+        # Sent even if clearing failed: the phones still learn to stop sending.
+        _send(
+            mission_group(mission_id),
+            {
+                "type": SEND_MESSAGE,
+                "missionId": mission_id,
+                "message": protocol.location_stopped(stopped_at),
+            },
+        )
 
 
 def sessions_ended(session_ids):

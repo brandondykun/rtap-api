@@ -229,8 +229,13 @@ class LiveStore:
         return changes
 
     def clear_mission(self, mission_id):
+        """Clear every person's positions in the mission; the ``Gone`` for each one shown."""
+        changes = []
         for public_id in self.client.smembers(_people_key(mission_id)):
-            self.clear_member(mission_id, public_id)
+            change = self.clear_member(mission_id, public_id)
+            if change is not None:
+                changes.append(change)
+        return changes
 
     def snapshot(self, mission_id, now_ms):
         """Each person's holder position, as the next sweep would leave it."""

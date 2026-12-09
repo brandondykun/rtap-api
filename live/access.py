@@ -3,8 +3,11 @@ membership and that the mission is running. Sync (ORM); the consumer calls these
 ``database_sync_to_async``."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from django.core.exceptions import ValidationError
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from accounts.models import Session, User
 from accounts.sessions import user_can_use_sessions
@@ -23,6 +26,15 @@ class Granted:
     user: User
     session_id: str
     public_id: str
+    # The mission's `location_stopped_at` when last checked (connect, then every re-check).
+    stopped_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Allowed:
+    """Still allowed; what the consumer keeps from the mission."""
+
+    stopped_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -44,13 +56,13 @@ def check(token: str, mission_id: str) -> Granted | Refused:
         return Refused(TOKEN_INVALID)
     if not session.is_live or not user_can_use_sessions(session.user):
         return Refused(SESSION_REVOKED)
-    refused = _may_share(session.user, mission_id)
-    if refused is not None:
-        return refused
-    return Granted(session.user, str(session.id), session.user.public_id)
+    result = _may_share(session.user, mission_id)
+    if isinstance(result, Refused):
+        return result
+    return Granted(session.user, str(session.id), session.user.public_id, result.stopped_at)
 
 
-def recheck(session_id, user_id, mission_id) -> Refused | None:
+def recheck(session_id, user_id, mission_id) -> Allowed | Refused:
     """Re-run the checks for an open connection; the session may have ended since it joined."""
     try:
         session = Session.objects.select_related("user").get(pk=session_id, user_id=user_id)
@@ -61,7 +73,7 @@ def recheck(session_id, user_id, mission_id) -> Refused | None:
     return _may_share(session.user, mission_id)
 
 
-def _may_share(user, mission_id) -> Refused | None:
+def _may_share(user, mission_id) -> Allowed | Refused:
     """A missing or deleted mission counts as one the user isn't a member of."""
     try:
         mission = Mission.objects.filter(pk=mission_id, deleted_at__isnull=True).first()
@@ -73,4 +85,27 @@ def _may_share(user, mission_id) -> Refused | None:
         return Refused(MISSION_NOT_RUNNING)
     # An open live connection keeps a running mission from going idle (checked every 60 s).
     note_activity([mission.pk])
-    return None
+    return Allowed(mission.location_stopped_at)
+
+
+def acknowledges(stopped_at: datetime | None, ack_stop: str | None) -> bool:
+    """Whether `ack_stop` (ISO 8601 from the app) is at or after the owner's stop `stopped_at`.
+    No stop: always. An unparseable `ack_stop` acknowledges nothing; one without a zone is UTC."""
+    if stopped_at is None:
+        return True
+    if ack_stop is None:
+        return False
+    try:
+        acked = parse_datetime(ack_stop)
+    except ValueError:
+        return False
+    if acked is None:
+        return False
+    if timezone.is_naive(acked):
+        acked = acked.replace(tzinfo=UTC)
+    return acked >= stopped_at
+
+
+def stop_acknowledged(mission: Mission, ack_stop: str | None) -> bool:
+    """Whether a position with this `ack_stop` may be stored in the mission."""
+    return acknowledges(mission.location_stopped_at, ack_stop)

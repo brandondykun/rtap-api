@@ -110,6 +110,27 @@ class MissionEndView(APIView):
         return _status(sharing.end_mission(request.user, mission_id))
 
 
+class MissionStopLocationsView(APIView):
+    permission_classes = BASE_PERMISSIONS
+
+    @extend_schema(
+        tags=["Missions"],
+        summary="Stop everyone's location sharing in a mission",
+        description=(
+            "Owner only (`not_mission_owner`). Running or not: sets `location_stopped_at` (it"
+            " syncs with the mission), clears every member's live position and sends each open"
+            " live socket `location_stopped` (it stays connected). From then on a phone's"
+            " positions are refused with 409 `location_stopped` (the socket: a `location_stopped`"
+            " message) until it sends `location_stopped_at` back as `ack_stop`, which the app"
+            " does once its person turns sharing on again."
+        ),
+        request=None,
+        responses={200: MissionSharingSerializer, **error_responses(401, 403, 404)},
+    )
+    def post(self, request, mission_id):
+        return _status(sharing.stop_locations(request.user, mission_id))
+
+
 class MissionKeepOnDeviceView(APIView):
     permission_classes = BASE_PERMISSIONS
 

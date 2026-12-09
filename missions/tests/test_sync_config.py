@@ -73,3 +73,9 @@ def test_sync_config_sends_sync_only():
     columns = _one("FROM missions AS synced_missions").split(" FROM ")[0]
     for c in ("sync_only", "uncovered_since"):
         assert c in columns
+
+
+def test_sync_config_has_location_stopped_at():
+    # Members' phones learn the owner stopped everyone's location sharing even while offline.
+    columns = _one("FROM missions AS synced_missions").split(" FROM ")[0]
+    assert "location_stopped_at" in columns

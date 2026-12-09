@@ -6,7 +6,7 @@ From the app (JSON text frames):
 - ``{"type": "position", "lat", "lon", "heading", "accuracy", "at"}``: lat -90..90, lon -180..180,
   heading null or 0 <= h < 360 (true degrees), accuracy >= 0 (m), ``at`` the fix time as an int
   (ms since epoch), optionally ``source`` ("live" or "background", default "live") and ``ackStop``
-  (a string or null; the owner-stop time the sender has seen, used by the HTTPS endpoint). The
+  (a string or null; the owner-stop time the sender has acknowledged; see ``location_stopped``). The
   socket always stores its positions as "live". A position more than 30 s ahead of the server's
   clock is stored with the server's now as its ``at`` (see ``clamped_at``), so a phone with a fast
   clock still shares.
@@ -18,6 +18,10 @@ To the app:
   joining.
 - ``{"type": "position", publicId, lat, lon, heading, accuracy, ageMs, source}``.
 - ``{"type": "gone", "publicId"}``.
+- ``{"type": "location_stopped", "at": "<ISO 8601>"}``: the mission's owner stopped everyone's
+  location sharing at ``at`` (the mission's synced ``location_stopped_at``). Sent to every open
+  phone when it happens, and in answer to a position sent without ``ackStop`` at or after that
+  time, which is dropped. The connection stays open either way.
 
 ``ageMs`` is the server's now minus when the server received that position (0 for a live update).
 
@@ -27,6 +31,7 @@ Anything else, or a message that fails validation, closes the socket with ``bad_
 import json
 import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 TOKEN_INVALID = "token_invalid"
 SESSION_REVOKED = "session_revoked"
@@ -38,6 +43,8 @@ LIVE_UNAVAILABLE = "live_unavailable"
 AUTH_TIMEOUT = "auth_timeout"
 BAD_MESSAGE = "bad_message"
 INTERNAL_ERROR = "internal_error"
+# Not a close reason: a message (and the HTTPS endpoint's 409 code).
+LOCATION_STOPPED = "location_stopped"
 
 # The websocket close code for each reason; the reason string is sent as the close reason.
 CLOSE_CODES = {
@@ -167,3 +174,12 @@ def position(public_id, position, now_ms) -> dict:
 
 def gone(public_id) -> dict:
     return {"type": "gone", "publicId": public_id}
+
+
+def iso(at: datetime) -> str:
+    """A time as the app reads it: ISO 8601 in UTC with a ``Z``, as the API's serializers write."""
+    return at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def location_stopped(at: datetime) -> dict:
+    return {"type": LOCATION_STOPPED, "at": iso(at)}

@@ -91,6 +91,11 @@ urlpatterns = [
         name="mission-end",
     ),
     path(
+        "missions/<uuid:mission_id>/stop-locations/",
+        sharing.MissionStopLocationsView.as_view(),
+        name="mission-stop-locations",
+    ),
+    path(
         "missions/<uuid:mission_id>/keep-on-device/",
         sharing.MissionKeepOnDeviceView.as_view(),
         name="mission-keep-on-device",

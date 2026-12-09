@@ -41,6 +41,8 @@ ERROR_CODES = (
     "join_code_invalid",
     "already_requested",
     "owner_cannot_leave",
+    # Live locations
+    "location_stopped",
     # Sync upload
     "batch_too_large",
     "invalid_operation",
@@ -70,6 +72,11 @@ class ErrorDataSerializer(serializers.Serializer):
     index = serializers.IntegerField(
         required=False,
         help_text="With a refused upload (422): the position of the refused operation, when known.",
+    )
+    stopped_at = serializers.DateTimeField(
+        required=False,
+        help_text="With location_stopped: when the owner stopped everyone's location sharing;"
+        " send it back as `ack_stop` once sharing is turned on again.",
     )
     reason = serializers.ChoiceField(
         # The departure reasons (MissionDeparture.Reason), one enum with the departures list's.

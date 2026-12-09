@@ -21,6 +21,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from core.exceptions import ApiError
+from live import hooks as live_hooks
 from subscriptions import entitlements
 from subscriptions.models import Subscription
 
@@ -233,6 +234,18 @@ def end_mission(host: User, mission_id) -> Mission:
         return mission
 
 
+def stop_locations(host: User, mission_id) -> Mission:
+    """Stop everyone's location sharing in the host's mission, running or not: stamps
+    `location_stopped_at` (synced), wipes every stored position and tells the open phones. A
+    phone's positions are refused until it acknowledges that time. 404/403 `not_mission_owner`."""
+    with transaction.atomic():
+        mission = lock_owned_mission_or_error(host, mission_id)
+        mission.location_stopped_at = timezone.now()
+        mission.save(update_fields=["location_stopped_at"])
+        live_hooks.locations_stopped(mission.pk, mission.location_stopped_at)
+        return mission
+
+
 def note_activity(mission_ids, at: datetime | None = None) -> None:
     """An upload or live connection used these missions: keep the running ones from going idle.
     Written at most once an hour per mission; a mission already stopped or ended stays so."""
@@ -309,6 +322,7 @@ def sharing_status(mission: Mission, at: datetime | None = None) -> dict:
         "started_at": mission.started_at,
         "ended_at": mission.ended_at,
         "runs_until": mission.runs_until if state == entitlements.RUNNING else None,
+        "location_stopped_at": mission.location_stopped_at,
         "players": entitlements.players(mission),
         "seats": entitlements.mission_seats(mission, at),
         "op_pass_expires_at": op_pass.expires_at if op_pass is not None else None,

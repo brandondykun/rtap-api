@@ -437,6 +437,9 @@ SPECTACULAR_SETTINGS = {
         "ErrorCodeEnum": "core.schema.ERROR_CODES",
         "SetAsideReasonEnum": "missions.upload_serializers.SET_ASIDE_REASONS",
         "DepartureReasonEnum": "missions.models.MissionDeparture.Reason",
+        # Two `source` fields with different choices: name both, so neither gets a hashed name.
+        "SourceEnum": "subscriptions.models.Subscription.Source",
+        "LivePositionSourceEnum": "live.protocol.SOURCES",
         # Sync upload operation components pin op and type to one value each.
         "UploadOpPutEnum": ["PUT"],
         "UploadOpPatchEnum": ["PATCH"],

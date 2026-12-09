@@ -59,6 +59,9 @@ class Mission(models.Model):
     plan_seats = models.PositiveIntegerField(null=True, blank=True)
     pass_seats = models.PositiveIntegerField(null=True, blank=True)
     pass_until = models.DateTimeField(null=True, blank=True)
+    # When the owner last stopped everyone's location sharing (sharing.stop_locations). Synced: a
+    # phone shares again only once it acknowledges this time (live.access.stop_acknowledged).
+    location_stopped_at = models.DateTimeField(null=True, blank=True)
     # Its last upload or live connection, written at most hourly (server-only).
     last_activity_at = models.DateTimeField(null=True, blank=True)
     created_by = models.CharField(max_length=9)

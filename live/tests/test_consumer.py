@@ -1,7 +1,7 @@
 import asyncio
 import threading
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import pytest
 from channels.db import database_sync_to_async
@@ -600,3 +600,21 @@ async def test_socket_position_is_live(clock, store, mission, alice):
     await asyncio.sleep(0.2)
     [stored] = store.snapshot(str(mission.id), T)
     assert stored.position.source == "live"
+
+
+async def test_socket_position_without_ack_after_stop(clock, store, mission, alice, bob):
+    watcher = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(bob))
+    stopped = timezone.now()
+    await database_sync_to_async(
+        lambda: type(mission).objects.filter(pk=mission.pk).update(location_stopped_at=stopped)
+    )()
+    at = stopped.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    await phone.send(fix(T))
+    assert await phone.receive() == {"type": "location_stopped", "at": at}
+    await watcher.nothing()
+    assert store.snapshot(str(mission.id), T) == []
+    await phone.send({**fix(T), "ackStop": at})
+    assert await watcher.receive() == shown(bob.public_id)
+    assert len(store.snapshot(str(mission.id), T)) == 1
+    await phone.nothing()

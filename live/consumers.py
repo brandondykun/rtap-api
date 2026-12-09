@@ -34,9 +34,17 @@ Channel layer groups and their messages:
   that phone's connection with the given close code and reason (e.g. when its session ends or
   the member leaves the mission). Also sent to a mission group with ``missionId`` and optionally
   ``publicId``: only phones of that mission (and person) close.
+- ``live.mission.<mission_id>`` also carries ``{"type": "live.send", "missionId": str,
+  "message": dict}``: a protocol message every phone of that mission is sent as is (the owner's
+  ``location_stopped``).
+
+The owner's stop: access keeps the mission's ``location_stopped_at`` on the grant (read at connect
+and on every re-check, so on every position). While it is set, a position whose ``ackStop`` isn't
+at or after it is dropped and answered with ``location_stopped``; the connection stays open.
 """
 
 import asyncio
+import dataclasses
 import logging
 import time
 import uuid
@@ -67,6 +75,7 @@ ACCESS_ENDED = frozenset(
 
 CHANGE_MESSAGE = "live.change"
 CLOSE_MESSAGE = "live.close"
+SEND_MESSAGE = "live.send"
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +175,11 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             return
         await self._close(event["reason"], code=event["code"])
 
+    async def live_send(self, event):
+        if self.closing or event["missionId"] != self.mission_id:
+            return
+        await self.send_json(event["message"])
+
     # Steps
 
     async def _authenticate(self, token):
@@ -198,6 +212,11 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
 
     async def _position(self, message):
         if await self._recheck():
+            return
+        stopped_at = self.grant.stopped_at
+        if not access.acknowledges(stopped_at, message.ack_stop):
+            # The owner stopped everyone's sharing and this phone hasn't acknowledged it yet.
+            await self.send_json(protocol.location_stopped(stopped_at))
             return
         now = now_ms()
         position = Position(
@@ -236,12 +255,14 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
     async def _recheck(self) -> bool:
         """Re-check access, closing on a refusal; True when it closed."""
         grant = self.grant
-        refused = await database_sync_to_async(access.recheck)(
+        result = await database_sync_to_async(access.recheck)(
             grant.session_id, grant.user.pk, self.mission_id
         )
-        if refused is None:
+        if isinstance(result, access.Allowed):
+            if result.stopped_at != grant.stopped_at:
+                self.grant = dataclasses.replace(grant, stopped_at=result.stopped_at)
             return False
-        await self._close(refused.reason)
+        await self._close(result.reason)
         return True
 
     async def _broadcast(self, changes, now):

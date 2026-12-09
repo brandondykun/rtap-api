@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from accounts.models import User
 from core.models import SiteSettings
@@ -328,9 +329,40 @@ def test_a_live_connection_counts_as_activity(host):
     mission = make_mission(host, started=False)
     _start(host, mission)
     _age(mission, hours=5)
-    assert live_access._may_share(host, str(mission.id)) is None
+    assert isinstance(live_access._may_share(host, str(mission.id)), live_access.Allowed)
     mission.refresh_from_db()
     assert timezone.now() - mission.last_activity_at < timedelta(seconds=5)
+
+
+def _stop_locations(user, mission):
+    return client_for(user).post(f"/api/v1/missions/{mission.id}/stop-locations/")
+
+
+def test_stop_locations_owner_only(host):
+    member, stranger = make_user("member@example.com"), make_user("stranger@example.com")
+    mission = make_mission(host, members=[member])
+    response = _stop_locations(member, mission)
+    assert response.status_code == 403
+    assert response.json()["code"] == "not_mission_owner"
+    assert _stop_locations(stranger, mission).status_code == 404
+    mission.refresh_from_db()
+    assert mission.location_stopped_at is None
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_stop_locations_sets_time_and_returns_it(host, started):
+    mission = make_mission(host, started=started)
+    before = timezone.now()
+    response = _stop_locations(host, mission)
+    assert response.status_code == 200
+    mission.refresh_from_db()
+    assert before <= mission.location_stopped_at <= timezone.now()
+    assert parse_datetime(response.json()["location_stopped_at"]) == mission.location_stopped_at
+    # Stopping again moves the time on.
+    first = mission.location_stopped_at
+    assert _stop_locations(host, mission).status_code == 200
+    mission.refresh_from_db()
+    assert mission.location_stopped_at > first
 
 
 def test_end_idle_missions_records_when_they_went_idle(host):

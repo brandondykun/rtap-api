@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from . import protocol
+
 
 class PositionSerializer(serializers.Serializer):
     """A phone's position, the socket's `position` message without `type`.
@@ -17,9 +19,10 @@ class PositionSerializer(serializers.Serializer):
     )
     accuracy = serializers.FloatField(min_value=0, help_text="Metres.")
     at = serializers.IntegerField(help_text="When the fix was taken, ms since epoch.")
-    # A CharField, not a ChoiceField: an enum here would rename the subscriptions `source` enum
-    # in the schema (name collision). The view validates it with ``live.protocol.parse``.
-    source = serializers.CharField(
+    # Its enum is named LivePositionSourceEnum in SPECTACULAR_SETTINGS, so it doesn't collide with
+    # the subscriptions `source` enum.
+    source = serializers.ChoiceField(
+        choices=protocol.SOURCES,
         required=False,
         default="live",
         help_text="`live` or `background`. `background` is sent while the app is not in use and"
@@ -28,5 +31,7 @@ class PositionSerializer(serializers.Serializer):
     ack_stop = serializers.CharField(
         required=False,
         allow_null=True,
-        help_text="Acknowledges a stop request by its id, or null.",
+        help_text="The mission's `location_stopped_at` this phone has acknowledged (ISO 8601), or"
+        " null. While the owner has stopped everyone's location sharing, positions without one at"
+        " or after that time are refused with 409 `location_stopped`.",
     )

@@ -15,7 +15,7 @@ from missions.access import visible_mission_or_404
 from missions.sharing import note_activity
 from subscriptions.entitlements import can_share_live
 
-from . import hooks, protocol
+from . import access, hooks, protocol
 from .serializers import PositionSerializer
 from .store import LiveUnavailable, Position, RateLimited, get_store
 
@@ -44,7 +44,10 @@ class PositionView(APIView):
             "Same checks and rules as the live socket's `position` message. 204 when accepted."
             " A fix more than 30 seconds ahead of the server's clock is stored at the server's"
             " time."
-            " 404 when not an active member, 409 `mission_not_running`, 429 `rate_limited` when"
+            " 404 when not an active member, 409 `mission_not_running`, 409 `location_stopped`"
+            " when the owner stopped everyone's location sharing at a time (`data.stopped_at`,"
+            " the mission's `location_stopped_at`) this position's `ack_stop` isn't at or after"
+            " (the position is dropped), 429 `rate_limited` when"
             " sending faster than once a second per mission, 503 `live_unavailable` when live"
             " locations are off or unavailable."
             " A `background` position (sent while the app is not in use) does not count as"
@@ -68,6 +71,14 @@ class PositionView(APIView):
             raise serializers.ValidationError(
                 {"non_field_errors": ["Not a valid position."]}
             ) from None
+        if not access.stop_acknowledged(mission, message.ack_stop):
+            raise ApiError(
+                protocol.LOCATION_STOPPED,
+                "The mission's owner stopped everyone's location sharing. Turn sharing on again"
+                " to share your location.",
+                409,
+                data={"stopped_at": protocol.iso(mission.location_stopped_at)},
+            )
         if message.source == "live":
             note_activity([mission.pk])
         store = _store()
