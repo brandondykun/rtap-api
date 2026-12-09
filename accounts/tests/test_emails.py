@@ -22,13 +22,14 @@ def test_every_email_has_a_sample():
 def test_both_versions_render(name):
     text, html = emails.render(name, {"user": User(email="a@example.com"), **SAMPLES[name]})
     # Plain text: no markup, no leftover template syntax, ends with the site link.
-    assert "<" not in text and "{%" not in text and "{{" not in text
+    assert "<" not in text and not re.search(r"\{[%{#]|[%}#]\}", text)
     assert text.rstrip().endswith("https://www.rtap.app")
     assert "\n-- \n" in text
     # HTML: a full document in the dark theme, with a preview line and no leftover syntax.
     assert html.lstrip().startswith("<!doctype html>")
     assert 'name="color-scheme" content="dark"' in html
-    assert "{%" not in html and "{{" not in html
+    # A {# #} comment only works on one line; one spread over two shows in the email.
+    assert not re.search(r"\{[%{#]|[%}#]\}", html)
     for value in ("code", "minutes"):
         if value in SAMPLES[name]:
             assert str(SAMPLES[name][value]) in text
