@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 
@@ -409,3 +410,20 @@ def test_client_has_socket_timeouts():
     kwargs = _client("redis://localhost:6379/9").connection_pool.connection_kwargs
     assert kwargs["socket_connect_timeout"] == 2
     assert kwargs["socket_timeout"] == 2
+
+
+def test_store_keeps_source(store):
+    background = Position(1, 2, None, 3, T, T, source="background")
+    store.put(M, "alice", "s1", background, T)
+    [shown] = store.snapshot(M, T)
+    assert shown.position.source == "background"
+
+
+def test_stored_json_without_source_loads_live(store):
+    store.put(M, "alice", "s1", pos(T), T)
+    key = _phone_key(M, "alice", "s1")
+    data = json.loads(store.client.get(key))
+    del data["source"]
+    store.client.set(key, json.dumps(data))
+    [shown] = store.snapshot(M, T)
+    assert shown.position.source == "live"

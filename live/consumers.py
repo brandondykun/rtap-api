@@ -207,6 +207,7 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             accuracy=message.accuracy,
             at=protocol.clamped_at(message, now),
             received_ms=now,
+            source="live",
         )
         grant = self.grant
         if self.closing:

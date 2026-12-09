@@ -55,6 +55,7 @@ class Position:
     accuracy: float
     at: int
     received_ms: int
+    source: str = "live"
 
 
 @dataclass(frozen=True)

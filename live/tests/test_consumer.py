@@ -41,6 +41,7 @@ def shown(public_id, lat=51.5, age=0):
         "heading": 90.0,
         "accuracy": 5.0,
         "ageMs": age,
+        "source": "live",
     }
 
 
@@ -304,6 +305,7 @@ async def test_snapshot_on_join_excludes_self(clock, store, mission, alice, bob)
                 "heading": 90.0,
                 "accuracy": 5.0,
                 "ageMs": 2500,
+                "source": "live",
             }
         ],
     }
@@ -589,3 +591,12 @@ async def test_recheck_error_closes_and_keeps_position(
     assert await phone.closed() == (1011, "internal_error")
     await watcher.nothing()
     assert store.snapshot(str(mission.id), clock.ms)[0].public_id == alice.public_id
+
+
+async def test_socket_position_is_live(clock, store, mission, alice):
+    """A socket position is stored as live, whatever the message says."""
+    phone = await joined(mission, await token(alice))
+    await phone.send({**fix(T), "source": "background"})
+    await asyncio.sleep(0.2)
+    [stored] = store.snapshot(str(mission.id), T)
+    assert stored.position.source == "live"

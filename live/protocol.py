@@ -5,14 +5,18 @@ From the app (JSON text frames):
 - ``{"type": "auth", "token": "<access token>"}``: first, within 10 s of connecting.
 - ``{"type": "position", "lat", "lon", "heading", "accuracy", "at"}``: lat -90..90, lon -180..180,
   heading null or 0 <= h < 360 (true degrees), accuracy >= 0 (m), ``at`` the fix time as an int
-  (ms since epoch). A position more than 30 s ahead of the server's clock is stored with the
-  server's now as its ``at`` (see ``clamped_at``), so a phone with a fast clock still shares.
+  (ms since epoch), optionally ``source`` ("live" or "background", default "live") and ``ackStop``
+  (a string or null; the owner-stop time the sender has seen, used by the HTTPS endpoint). The
+  socket always stores its positions as "live". A position more than 30 s ahead of the server's
+  clock is stored with the server's now as its ``at`` (see ``clamped_at``), so a phone with a fast
+  clock still shares.
 - ``{"type": "stop"}``: sharing turned off on this phone; the connection stays open.
 
 To the app:
 
-- ``{"type": "snapshot", "members": [{publicId, lat, lon, heading, accuracy, ageMs}]}`` on joining.
-- ``{"type": "position", publicId, lat, lon, heading, accuracy, ageMs}``.
+- ``{"type": "snapshot", "members": [{publicId, lat, lon, heading, accuracy, ageMs, source}]}`` on
+  joining.
+- ``{"type": "position", publicId, lat, lon, heading, accuracy, ageMs, source}``.
 - ``{"type": "gone", "publicId"}``.
 
 ``ageMs`` is the server's now minus when the server received that position (0 for a live update).
@@ -50,6 +54,7 @@ CLOSE_CODES = {
 }
 
 MAX_FUTURE_MS = 30_000
+SOURCES = ("live", "background")
 
 
 class BadMessage(Exception):
@@ -68,6 +73,8 @@ class PositionIn:
     heading: float | None
     accuracy: float
     at: int
+    source: str = "live"
+    ack_stop: str | None = None
 
 
 @dataclass(frozen=True)
@@ -114,12 +121,20 @@ def parse(text) -> Message:
         at = data.get("at")
         if type(at) is not int:
             raise BadMessage
+        source = data.get("source", "live")
+        if source not in SOURCES:
+            raise BadMessage
+        ack_stop = data.get("ackStop")
+        if ack_stop is not None and not isinstance(ack_stop, str):
+            raise BadMessage
         return PositionIn(
             lat=_number(data, "lat", -90, 90),
             lon=_number(data, "lon", -180, 180),
             heading=heading,
             accuracy=_number(data, "accuracy", 0),
             at=at,
+            source=source,
+            ack_stop=ack_stop,
         )
     raise BadMessage
 
@@ -138,6 +153,7 @@ def member(public_id, position, now_ms) -> dict:
         "heading": position.heading,
         "accuracy": position.accuracy,
         "ageMs": max(now_ms - position.received_ms, 0),
+        "source": position.source,
     }
 
 
