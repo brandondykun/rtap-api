@@ -5,6 +5,19 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+# Answered by core.middleware.HealthCheckMiddleware (any Host); the view below documents it in the
+# schema and answers if the middleware is ever bypassed.
+HEALTH_PATH = "/api/v1/health/"
+
+
+def database_ok() -> bool:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+    except Exception:
+        return False
+    return True
+
 
 @extend_schema(
     tags=["Health"],
@@ -22,10 +35,7 @@ from rest_framework.response import Response
 @permission_classes([AllowAny])
 def health(request):
     """Liveness + database check used by App Platform's health check."""
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
-    except Exception:
+    if not database_ok():
         return Response(
             {"status": "database unavailable"},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,

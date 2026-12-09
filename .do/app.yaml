@@ -81,18 +81,19 @@ services:
         value: "30"
       - key: EMAIL_BACKEND
         value: django.core.mail.backends.smtp.EmailBackend
+      # Resend's SMTP server; the password is the Resend API key (see ../docs/deploy.md).
       - key: EMAIL_HOST
-        value: smtp.gmail.com
+        value: smtp.resend.com
       - key: EMAIL_PORT
-        value: "587"
+        value: "2587"
       - key: EMAIL_USE_TLS
         value: "true"
       - key: EMAIL_HOST_USER
-        value: CHANGE-ME@example.com
+        value: resend
       - key: EMAIL_HOST_PASSWORD
         type: SECRET
       - key: DEFAULT_FROM_EMAIL
-        value: rtap <no-reply@example.com>
+        value: RTAP <no-reply@mail.rtap.app>
       # CACHE_URL is unset on purpose: throttling uses the database cache table (createcachetable),
       # which works across several web instances. Redis here is only for live locations.
       # Change this to a less obvious path (keep the trailing slash).

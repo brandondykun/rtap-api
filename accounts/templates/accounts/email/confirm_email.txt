@@ -1,5 +1,12 @@
-Your rtap confirmation code is {{ code }}
+{% autoescape off %}CONFIRM EMAIL
 
-Enter it in the app to confirm your email. It expires in {{ minutes }} minutes.
+Your RTAP confirmation code is:
 
-If you did not create an rtap account, you can ignore this email.
+    {{ code }}
+
+Enter this code in the app to confirm your email. It expires in {{ minutes }} minutes. If it runs out, ask the app for a new one.
+
+-- 
+You're getting this because someone created an RTAP account with this address. If it wasn't you, ignore this email. This is an automatic email, so replies aren't read.
+https://www.rtap.app
+{% endautoescape %}

@@ -55,6 +55,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First: App Platform's health check must pass whatever its Host header (see the class).
+    "core.middleware.HealthCheckMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -143,29 +145,35 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
-# Outgoing email (Django 6.1 MAILERS). Same env vars as the old EMAIL_* settings. Only the SMTP
-# backend takes connection options; the console backend rejects them.
+# Outgoing email (Django 6.1 MAILERS) through Resend's SMTP server: username "resend", password the
+# Resend API key. Port 2587 (STARTTLS) because DigitalOcean may block 587 and 465 outbound. Only the
+# SMTP backend takes connection options; the console backend rejects them.
 _email_backend = os.environ.get(
     "EMAIL_BACKEND",
     "django.core.mail.backends.console.EmailBackend"
     if DEBUG
     else "django.core.mail.backends.smtp.EmailBackend",
 )
+_SMTP = "django.core.mail.backends.smtp.EmailBackend"
+_smtp_options = {
+    "host": os.environ.get("EMAIL_HOST", "smtp.resend.com"),
+    "port": int(os.environ.get("EMAIL_PORT", "2587")),
+    "use_tls": env_bool("EMAIL_USE_TLS", True),
+    "username": os.environ.get("EMAIL_HOST_USER", "resend"),
+    "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
+    # Never hang a request on a slow mail server; a failed send is logged.
+    "timeout": 10,
+}
 MAILERS = {
     "default": {
         "BACKEND": _email_backend,
-        "OPTIONS": {
-            "host": os.environ.get("EMAIL_HOST", "smtp.gmail.com"),
-            "port": int(os.environ.get("EMAIL_PORT", "587")),
-            "use_tls": env_bool("EMAIL_USE_TLS", True),
-            "username": os.environ.get("EMAIL_HOST_USER", ""),
-            "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
-        }
-        if _email_backend.endswith("smtp.EmailBackend")
-        else {},
+        "OPTIONS": _smtp_options if _email_backend == _SMTP else {},
     },
+    # Always real SMTP, for `manage.py send_test_email --smtp`: sends for real in development
+    # while the app's own emails stay on the console.
+    "smtp": {"BACKEND": _SMTP, "OPTIONS": _smtp_options},
 }
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "rtap <no-reply@example.com>")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "RTAP <no-reply@mail.rtap.app>")
 
 # JWT signing (RS256). JWT_PRIVATE_KEY is a PEM; literal "\n" sequences are turned into newlines
 # so it fits in a single-line env var. During a key change, publish the old public key as

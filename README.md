@@ -73,8 +73,8 @@ uv run pytest
 1. Push this repo to GitHub and set `github.repo` in `.do/app.yaml`.
 2. Set `databases[0].cluster_name` to your managed Postgres cluster.
 3. `doctl apps create --spec .do/app.yaml`, then set the encrypted env vars `DJANGO_SECRET_KEY`,
-   `JWT_PRIVATE_KEY` (on `web`, `migrate` and `purge-deleted-accounts`) and `EMAIL_HOST_PASSWORD`.
-4. Set `DJANGO_ADMIN_PATH` to a less obvious path and `EMAIL_HOST_USER` / `DEFAULT_FROM_EMAIL`.
+   `JWT_PRIVATE_KEY` (on `web`, `migrate` and `purge-deleted-accounts`) and `EMAIL_HOST_PASSWORD` (the Resend API key).
+4. Set `DJANGO_ADMIN_PATH` to a less obvious path and `DEFAULT_FROM_EMAIL` to a sender on your Resend domain.
 
 `DRF_NUM_PROXIES` is `1` on App Platform (trust the one proxy-appended `X-Forwarded-For` entry for
 throttling) and `0` locally. Do not set it higher than the number of proxies in front of the app.
@@ -107,12 +107,23 @@ Rotating the key (current becomes previous):
 5. After the longest-lived token signed by the old key has expired (access tokens: 15 minutes,
    refresh tokens: 180 days of inactivity), remove the two `JWT_PREVIOUS_*` vars.
 
-### Email (Google Workspace)
+### Email (Resend)
 
-Turn on 2-Step Verification for the sending account, create an app password
-(https://myaccount.google.com/apppasswords), and set `EMAIL_HOST_USER` to the account,
-`EMAIL_HOST_PASSWORD` to the app password (SECRET) and `DEFAULT_FROM_EMAIL` to the sender. Host,
-port and TLS default to `smtp.gmail.com`, `587` and on.
+Emails go through Resend's SMTP server. Set `EMAIL_HOST_PASSWORD` to a Resend API key (SECRET,
+"Sending access" is enough) and `DEFAULT_FROM_EMAIL` to a sender on a domain verified in Resend.
+Host, port, user and TLS default to `smtp.resend.com`, `2587` (DigitalOcean may block 587 and 465
+outbound), `resend` and on. Locally, emails print to the logs instead (console backend).
+
+The emails (`accounts/templates/accounts/email/`) share `base.html`, in the app's dark theme, and each
+has a plain-text version with the same words. With `DJANGO_DEBUG` on, preview them at
+http://localhost:8080/dev/emails/ (desktop and phone widths, and the plain text).
+
+To check sending works and see them in a real inbox, `python manage.py send_test_email <address>
+[--email confirm_email|reset_password|deletion_scheduled]` sends them with sample values through the
+app's backend (on App Platform: the app's Console tab, web). A failure is shown, not just logged.
+Locally the app's emails only print, so add `--smtp` to really send: put `EMAIL_HOST_PASSWORD=re_...`
+(a Resend API key) in `api/.env` (git-ignored), `docker compose up -d`, then
+`docker compose exec web python manage.py send_test_email <address> --smtp`.
 
 ### First superuser
 

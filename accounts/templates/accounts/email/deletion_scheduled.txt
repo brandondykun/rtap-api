@@ -1,3 +1,12 @@
-Your rtap account is scheduled for deletion{% if due_at %} on {{ due_at|date:"j F Y" }}{% endif %}.
+{% autoescape off %}DELETE ACCOUNT
 
-Sign in before then to cancel the deletion and keep your account.
+Your RTAP account is scheduled for deletion{% if due_at %} on {{ due_at|date:"j F Y" }}{% endif %}.
+
+You've been signed out on every device. After {% if due_at %}that date{% else %}the deletion{% endif %}, the account can't be restored.
+
+Changed your mind? Sign in to RTAP before then and choose Restore account.
+
+-- 
+You're getting this because you asked to delete the RTAP account for this address. If it wasn't you, sign in, restore the account and change your password. This is an automatic email, so replies aren't read.
+https://www.rtap.app
+{% endautoescape %}

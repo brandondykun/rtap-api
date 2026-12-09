@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>{{ subject }}</title>{% include "accounts/dev/_style.html" %}</head>
+<body>
+<header>
+  <b>RTAP</b>
+  <a href="{% url 'dev-emails' %}">All emails</a>
+  {% for n, s in items %}<a href="{% url 'dev-email' n %}"{% if n == name %} class="on"{% endif %}>{{ s }}</a>{% endfor %}
+</header>
+<main>
+  <div class="meta">
+    Subject: <span>{{ subject }}</span><br>
+    From: <span>{{ sender }}</span> &nbsp; To: <span>{{ to }}</span><br>
+    Open alone: <a href="?part=html">HTML</a> · <a href="?part=text">plain text</a>
+  </div>
+  <div class="frames">
+    <div class="frame"><h2>Desktop · 640</h2><iframe width="640" srcdoc="{{ html|force_escape }}" title="Desktop"></iframe></div>
+    <div class="frame"><h2>Phone · 375</h2><iframe width="375" srcdoc="{{ html|force_escape }}" title="Phone"></iframe></div>
+  </div>
+  <div class="text">
+    <h2>Plain text (sent alongside, shown by mail apps that don't show HTML)</h2>
+    <pre>{{ text }}</pre>
+  </div>
+</main>
+</body></html>

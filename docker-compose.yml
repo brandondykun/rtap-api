@@ -35,7 +35,10 @@ services:
       REVENUECAT_WEBHOOK_AUTH: ${REVENUECAT_WEBHOOK_AUTH:-}
       REVENUECAT_API_KEY: ${REVENUECAT_API_KEY:-}
       POWERSYNC_URL: ${POWERSYNC_URL:-http://localhost:8090}
+      # The app's emails print to these logs. EMAIL_HOST_PASSWORD (a Resend API key, from .env) is
+      # only for `manage.py send_test_email <address> --smtp`, which sends for real.
       EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
       DJANGO_ADMIN_PATH: admin/
       REDIS_URL: redis://redis:6379/0
       LIVE_LOCATIONS_ENABLED: "true"

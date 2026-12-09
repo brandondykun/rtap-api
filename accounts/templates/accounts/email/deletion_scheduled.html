@@ -1,2 +1,20 @@
-<p>Your rtap account is scheduled for deletion{% if due_at %} on {{ due_at|date:"j F Y" }}{% endif %}.</p>
-<p>Sign in before then to cancel the deletion and keep your account.</p>
+{% extends "accounts/email/base.html" %}
+{% block title %}Your RTAP account is scheduled for deletion{% endblock %}
+{% block preheader %}Sign in before {% if due_at %}{{ due_at|date:"j F Y" }}{% else %}then{% endif %} to keep your account.{% endblock %}
+{% block eyebrow %}Delete account{% endblock %}
+{% block heading %}Your account is scheduled for deletion{% endblock %}
+{% block content %}
+{% if due_at %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px 0;">
+  <tr>
+    <td bgcolor="#0c0a09" style="background-color:#0c0a09;border:1px solid #44403c;border-radius:12px;padding:16px 20px;">
+      <p style="margin:0 0 4px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono','Courier New',monospace;font-size:12px;font-weight:700;letter-spacing:4px;text-transform:uppercase;color:#a8a29e;">Deletion date</p>
+      <p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:20px;line-height:28px;font-weight:700;color:#f87171;">{{ due_at|date:"j F Y" }}</p>
+    </td>
+  </tr>
+</table>
+{% endif %}
+<p style="margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#d6d3d1;">You've been signed out on every device. After {% if due_at %}that date{% else %}the deletion{% endif %}, the account can't be restored.</p>
+<p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:21px;color:#a8a29e;">Changed your mind? Sign in to RTAP before then and choose Restore account.</p>
+{% endblock %}
+{% block reason %}You're getting this because you asked to delete the RTAP account for this address. If it wasn't you, sign in, restore the account and change your password.{% endblock %}

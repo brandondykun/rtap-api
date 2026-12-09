@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Email previews</title>{% include "accounts/dev/_style.html" %}</head>
+<body>
+<header><b>RTAP</b> Email previews (development only)</header>
+<main>
+  <ul>
+    {% for name, subject in items %}<li><a href="{% url 'dev-email' name %}">{{ subject }}</a> <small style="color:#78716c">{{ name }}</small></li>{% endfor %}
+  </ul>
+</main>
+</body></html>
