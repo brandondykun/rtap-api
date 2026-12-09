@@ -106,6 +106,16 @@ def acknowledges(stopped_at: datetime | None, ack_stop: str | None) -> bool:
     return acked >= stopped_at
 
 
+def current_stop(mission_id) -> datetime | None:
+    """The mission's `location_stopped_at` as committed now (one primary-key query).
+
+    Read again after storing a position: the owner's stop may have committed (and its wipe run)
+    between the check and the store write, which would leave this position shown."""
+    return (
+        Mission.objects.filter(pk=mission_id).values_list("location_stopped_at", flat=True).first()
+    )
+
+
 def stop_acknowledged(mission: Mission, ack_stop: str | None) -> bool:
     """Whether a position with this `ack_stop` may be stored in the mission."""
     return acknowledges(mission.location_stopped_at, ack_stop)

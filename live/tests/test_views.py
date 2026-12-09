@@ -6,6 +6,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from live import hooks, views
 from live import store as store_module
@@ -223,6 +224,36 @@ def test_post_without_ack_refused_after_stop(mission, bob, live):
 def test_post_with_ack_at_or_after_stop_accepted(mission, bob, ack):
     stop_locations(mission)
     response = client_for(bob).post(url(mission), {**body(), "ack_stop": ack}, format="json")
+    assert response.status_code == 204
+
+
+def test_stop_committed_during_the_put_takes_the_position_back(mission, bob, live, monkeypatch):
+    """The stop commits (and its wipe runs) between the check and the store write."""
+    put = live.put
+
+    def put_after_stop(*args):
+        stop_locations(mission)
+        return put(*args)
+
+    monkeypatch.setattr(live, "put", put_after_stop)
+    layer, channel = listen(mission)
+    response = client_for(bob).post(url(mission), body(), format="json")
+    assert response.status_code == 409
+    assert response.json()["code"] == "location_stopped"
+    assert response.json()["data"] == {"stopped_at": STOPPED_ISO}
+    assert live.snapshot(str(mission.id), T) == []
+    event = async_to_sync(layer.receive)(channel)
+    assert event["message"] == {"type": "gone", "publicId": bob.public_id}
+
+
+def test_ack_truncated_to_milliseconds_accepted(mission, alice, bob):
+    """A JS client echoes the stop through a Date, which keeps whole milliseconds only."""
+    response = client_for(alice).post(f"/api/v1/missions/{mission.id}/stop-locations/")
+    stopped = parse_datetime(response.json()["location_stopped_at"])
+    as_js = stopped.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + (
+        f"{stopped.microsecond // 1000:03d}Z"
+    )
+    response = client_for(bob).post(url(mission), {**body(), "ack_stop": as_js}, format="json")
     assert response.status_code == 204
 
 

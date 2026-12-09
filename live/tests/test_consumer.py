@@ -618,3 +618,25 @@ async def test_socket_position_without_ack_after_stop(clock, store, mission, ali
     assert await watcher.receive() == shown(bob.public_id)
     assert len(store.snapshot(str(mission.id), T)) == 1
     await phone.nothing()
+
+
+async def test_stop_committed_during_the_put_takes_the_position_back(
+    clock, store, mission, alice, bob, monkeypatch
+):
+    """The stop commits (and its wipe runs) between the position's check and the store write."""
+    watcher = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(bob))
+    stopped = timezone.now()
+    put = store.put
+
+    def put_after_stop(*args):
+        type(mission).objects.filter(pk=mission.pk).update(location_stopped_at=stopped)
+        return put(*args)
+
+    monkeypatch.setattr(store, "put", put_after_stop)
+    await phone.send(fix(T))
+    at = stopped.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    assert await phone.receive() == {"type": "location_stopped", "at": at}
+    assert await watcher.receive() == {"type": "gone", "publicId": bob.public_id}
+    assert store.snapshot(str(mission.id), T) == []
+    await phone.nothing()

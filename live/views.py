@@ -36,6 +36,16 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _location_stopped(stopped_at) -> ApiError:
+    return ApiError(
+        protocol.LOCATION_STOPPED,
+        "The mission's owner stopped everyone's location sharing. Turn sharing on again to share"
+        " your location.",
+        409,
+        data={"stopped_at": protocol.iso(stopped_at)},
+    )
+
+
 class PositionView(APIView):
     @extend_schema(
         tags=["Live"],
@@ -72,13 +82,7 @@ class PositionView(APIView):
                 {"non_field_errors": ["Not a valid position."]}
             ) from None
         if not access.stop_acknowledged(mission, message.ack_stop):
-            raise ApiError(
-                protocol.LOCATION_STOPPED,
-                "The mission's owner stopped everyone's location sharing. Turn sharing on again"
-                " to share your location.",
-                409,
-                data={"stopped_at": protocol.iso(mission.location_stopped_at)},
-            )
+            raise _location_stopped(mission.location_stopped_at)
         if message.source == "live":
             note_activity([mission.pk])
         store = _store()
@@ -102,6 +106,16 @@ class PositionView(APIView):
             )
         except RateLimited:
             raise ApiError("rate_limited", "Sending positions too fast.", 429) from None
+        stopped_at = access.current_stop(mission.pk)
+        if not access.acknowledges(stopped_at, message.ack_stop):
+            # The owner's stop committed (and its wipe ran) after the check: take this position
+            # back rather than leave it shown.
+            change = store.stop(
+                str(mission.id), request.user.public_id, str(request.session_obj.id), _now_ms()
+            )
+            if change is not None:
+                hooks.broadcast(str(mission.id), change)
+            raise _location_stopped(stopped_at)
         if change is not None:
             hooks.broadcast(str(mission.id), change)
         return Response(status=status.HTTP_204_NO_CONTENT)

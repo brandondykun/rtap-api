@@ -240,7 +240,10 @@ def stop_locations(host: User, mission_id) -> Mission:
     phone's positions are refused until it acknowledges that time. 404/403 `not_mission_owner`."""
     with transaction.atomic():
         mission = lock_owned_mission_or_error(host, mission_id)
-        mission.location_stopped_at = timezone.now()
+        now = timezone.now()
+        # Whole milliseconds: the app echoes it back through a JS Date, which keeps no more, and
+        # an ack must compare equal to count.
+        mission.location_stopped_at = now.replace(microsecond=now.microsecond // 1000 * 1000)
         mission.save(update_fields=["location_stopped_at"])
         live_hooks.locations_stopped(mission.pk, mission.location_stopped_at)
         return mission

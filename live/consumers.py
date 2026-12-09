@@ -242,6 +242,14 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             # again rather than leave this position stored or broadcast.
             await self._stop()
             return
+        stopped_at = await database_sync_to_async(access.current_stop)(self.mission_id)
+        if not access.acknowledges(stopped_at, message.ack_stop):
+            # The owner's stop committed (and its wipe ran) after the check: take this position
+            # back rather than leave it shown, and tell the phone.
+            self.grant = dataclasses.replace(self.grant, stopped_at=stopped_at)
+            await self._stop()
+            await self.send_json(protocol.location_stopped(stopped_at))
+            return
         await self._broadcast([change], now)
 
     async def _stop(self):

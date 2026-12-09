@@ -356,13 +356,15 @@ def test_stop_locations_sets_time_and_returns_it(host, started):
     response = _stop_locations(host, mission)
     assert response.status_code == 200
     mission.refresh_from_db()
-    assert before <= mission.location_stopped_at <= timezone.now()
+    assert before - timedelta(milliseconds=1) < mission.location_stopped_at <= timezone.now()
+    # Whole milliseconds, so an ack echoed through a JS Date still compares equal.
+    assert mission.location_stopped_at.microsecond % 1000 == 0
     assert parse_datetime(response.json()["location_stopped_at"]) == mission.location_stopped_at
-    # Stopping again moves the time on.
+    # Stopping again stamps it again (the same millisecond at the earliest).
     first = mission.location_stopped_at
     assert _stop_locations(host, mission).status_code == 200
     mission.refresh_from_db()
-    assert mission.location_stopped_at > first
+    assert mission.location_stopped_at >= first
 
 
 def test_end_idle_missions_records_when_they_went_idle(host):
