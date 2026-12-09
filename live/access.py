@@ -18,6 +18,7 @@ from missions.models import Mission
 from missions.sharing import note_activity
 from subscriptions.entitlements import can_share_live
 
+from . import hooks
 from .protocol import MISSION_NOT_RUNNING, NOT_A_MEMBER, SESSION_REVOKED, TOKEN_INVALID
 
 
@@ -82,6 +83,7 @@ def _may_share(user, mission_id) -> Allowed | Refused:
     if mission is None or active_membership(user, mission) is None:
         return Refused(NOT_A_MEMBER)
     if not can_share_live(user, mission).allowed:
+        hooks.wipe_stopped_mission(mission.pk)
         return Refused(MISSION_NOT_RUNNING)
     # An open live connection keeps a running mission from going idle (checked every 60 s).
     note_activity([mission.pk])

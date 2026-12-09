@@ -103,6 +103,34 @@ def _mission_ended(mission_id):
         _close_mission_phones(mission_id, protocol.NOT_A_MEMBER)
 
 
+def mission_stopped(mission_id):
+    """The mission stopped running (ended, or went idle): clear every position, tell the
+    mission's phones who is gone, then close them with ``mission_not_running``. Members stay
+    members."""
+    _run(_mission_stopped, str(mission_id))
+
+
+def _mission_stopped(mission_id):
+    try:
+        for change in get_store().clear_mission(mission_id):
+            _broadcast(mission_id, change)
+    finally:
+        _close_mission_phones(mission_id, protocol.MISSION_NOT_RUNNING)
+
+
+def wipe_stopped_mission(mission_id):
+    """A request found the mission not running: clear whatever positions it still holds (an
+    idle mission is never ended by a request, so nothing else has wiped them). Does nothing
+    while live locations are off; never raises."""
+    if not settings.LIVE_LOCATIONS_ENABLED:
+        return
+    try:
+        for change in get_store().clear_mission(str(mission_id)):
+            _broadcast(str(mission_id), change)
+    except Exception:
+        logger.exception("Live location clean-up failed (wipe_stopped_mission)")
+
+
 def locations_stopped(mission_id, stopped_at):
     """The owner stopped everyone's location sharing: clear every position, tell the mission's
     phones who is gone, then send each open phone ``location_stopped`` (they stay connected)."""

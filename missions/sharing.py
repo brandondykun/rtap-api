@@ -231,6 +231,7 @@ def end_mission(host: User, mission_id) -> Mission:
         if mission.started_at is not None and mission.ended_at is None:
             mission.ended_at = timezone.now()
             mission.save(update_fields=["ended_at"])
+            live_hooks.mission_stopped(mission.pk)
         return mission
 
 
@@ -308,9 +309,12 @@ def end_idle_missions(at: datetime | None = None) -> int:
     for mission in stopped:
         if entitlements.sharing_state(mission, at) != entitlements.IDLE:
             continue
-        ended += Mission.objects.filter(pk=mission.pk, ended_at__isnull=True).update(
+        changed = Mission.objects.filter(pk=mission.pk, ended_at__isnull=True).update(
             ended_at=mission.runs_until
         )
+        if changed:
+            live_hooks.mission_stopped(mission.pk)
+        ended += changed
     return ended
 
 

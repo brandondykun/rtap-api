@@ -69,7 +69,10 @@ class PositionView(APIView):
     def post(self, request, mission_id):
         _require_enabled()
         mission = visible_mission_or_404(request.user, mission_id)
-        can_share_live(request.user, mission).raise_if_refused(409)
+        decision = can_share_live(request.user, mission)
+        if not decision.allowed:
+            hooks.wipe_stopped_mission(mission.pk)
+        decision.raise_if_refused(409)
         data = request.data if isinstance(request.data, dict) else {}
         # The HTTP body is snake_case; the socket protocol's key is camelCase.
         fields = {k: v for k, v in data.items() if k != "ack_stop"}

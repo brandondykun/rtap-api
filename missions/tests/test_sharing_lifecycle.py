@@ -698,3 +698,53 @@ def test_start_clears_sync_only(host):
     sharing.end_mission(host, mission.pk)
     mission.refresh_from_db()
     assert mission.sync_only is False
+
+
+@pytest.fixture
+def live_store(monkeypatch):
+    import fakeredis
+
+    from live import hooks
+    from live.store import LiveStore
+
+    store = LiveStore(fakeredis.FakeRedis(decode_responses=True))
+    monkeypatch.setattr(hooks, "get_store", lambda: store)
+    monkeypatch.setattr(hooks, "_close_mission_phones", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hooks, "_broadcast", lambda *args, **kwargs: None)
+    with override_settings(LIVE_LOCATIONS_ENABLED=True):
+        yield store
+
+
+def _put_position(store, mission, user):
+    from live.store import Position
+
+    now = 1_700_000_000_000
+    store.put(
+        str(mission.id),
+        user.public_id,
+        "session-1",
+        Position(
+            lat=51.5, lon=-0.1, heading=90.0, accuracy=5.0, at=now, received_ms=now, source="live"
+        ),
+        now,
+    )
+    assert store.snapshot(str(mission.id), now)
+
+
+def test_end_mission_wipes_positions(host, live_store, django_capture_on_commit_callbacks):
+    mission = make_mission(host, started=False)
+    _start(host, mission)
+    _put_position(live_store, mission, host)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _end(host, mission).status_code == 200
+    assert live_store.snapshot(str(mission.id), 1_700_000_000_000) == []
+
+
+def test_end_idle_missions_wipes_positions(host, live_store, django_capture_on_commit_callbacks):
+    mission = make_mission(host, started=False)
+    _start(host, mission)
+    _put_position(live_store, mission, host)
+    _age(mission, hours=30)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert sharing.end_idle_missions() == 1
+    assert live_store.snapshot(str(mission.id), 1_700_000_000_000) == []

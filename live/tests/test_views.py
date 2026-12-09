@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import fakeredis
 import pytest
@@ -105,6 +105,26 @@ def test_post_to_a_mission_not_running_409(mission, bob):
     response = client_for(bob).post(url(mission), body(), format="json")
     assert response.status_code == 409
     assert response.json()["code"] == "mission_not_running"
+
+
+def test_post_to_stopped_mission_wipes_lazily(mission, alice, bob, live):
+    from live.store import Position
+
+    live.put(
+        str(mission.id),
+        alice.public_id,
+        "session-1",
+        Position(
+            lat=51.5, lon=-0.1, heading=90.0, accuracy=5.0, at=T, received_ms=T, source="live"
+        ),
+        T,
+    )
+    assert live.snapshot(str(mission.id), T)
+    Mission.objects.filter(pk=mission.pk).update(runs_until=timezone.now() - timedelta(hours=1))
+    response = client_for(bob).post(url(mission), body(), format="json")
+    assert response.status_code == 409
+    assert response.json()["code"] == "mission_not_running"
+    assert live.snapshot(str(mission.id), T) == []
 
 
 def test_post_rate_limited_429(mission, bob, monkeypatch):
