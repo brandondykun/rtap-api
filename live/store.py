@@ -155,7 +155,12 @@ class LiveStore:
             if stored is not None:
                 if now_ms - stored.received_ms < MIN_INTERVAL_MS:
                     raise RateLimited
-                if position.at < stored.at:
+                # An older fix is out of order and dropped, except the open map's after a background
+                # one: back in front, a still device's map re-sends its last fix from before it went
+                # to the background (older than the background fixes since), and teammates should
+                # see it live again at once.
+                back_in_front = position.source == "live" and stored.source == "background"
+                if position.at < stored.at and not back_in_front:
                     return None
             if session_id in person.expired:
                 person.expired.remove(session_id)

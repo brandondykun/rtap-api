@@ -24,7 +24,7 @@ T = 1_700_000_000_000
 M = "mission-1"
 
 
-def pos(received_ms, at=None, lat=51.5):
+def pos(received_ms, at=None, lat=51.5, source="live"):
     return Position(
         lat=lat,
         lon=-0.1,
@@ -32,6 +32,7 @@ def pos(received_ms, at=None, lat=51.5):
         accuracy=5.0,
         at=received_ms if at is None else at,
         received_ms=received_ms,
+        source=source,
     )
 
 
@@ -61,6 +62,22 @@ def test_first_phone_holds(store):
     a = pos(T)
     assert store.put(M, "p1", "A", a, now_ms=T) == Shown("p1", a)
     assert store.snapshot(M, now_ms=T) == [Shown("p1", a)]
+
+
+def test_older_fix_from_the_same_source_is_dropped(store):
+    a = pos(T)
+    store.put(M, "p1", "A", a, now_ms=T)
+    assert store.put(M, "p1", "A", pos(T + 5000, at=T - 1000), now_ms=T + 5000) is None
+    assert store.snapshot(M, now_ms=T + 5000) == [Shown("p1", a)]
+
+
+def test_live_after_background_takes_over_with_an_older_fix(store):
+    # Back in front, a still iPhone's map re-sends its last fix from before it went to the
+    # background: older than the background one, but the map is open again, so it's shown live.
+    store.put(M, "p1", "A", pos(T, source="background"), now_ms=T)
+    live = pos(T + 5000, at=T - 60_000)
+    assert store.put(M, "p1", "A", live, now_ms=T + 5000) == Shown("p1", live)
+    assert store.snapshot(M, now_ms=T + 5000) == [Shown("p1", live)]
 
 
 def test_second_phone_stored_not_shown(store):
