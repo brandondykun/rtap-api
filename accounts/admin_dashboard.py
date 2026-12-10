@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html
 
+from missions.admin_activity import activity_dashboard
 from missions.admin_dashboard import mission_dashboard
 
 from .models import User
@@ -49,6 +50,7 @@ def dashboard_callback(request, context):
             "users_url": users_url,
             "cards": _cards(stats, links),
             **mission_dashboard(),
+            **activity_dashboard(now),
             "recent_signups": recent,
             "pending_deletions": pending,
             "recent_table": {

@@ -10,6 +10,21 @@
 
 {% block content %}
     <div class="flex flex-col gap-8">
+        {% comment %}How busy the app is: a guide to when to check the servers' size in DigitalOcean.{% endcomment %}
+        <div class="flex flex-col gap-3">
+            <h2 class="font-semibold text-font-important-light dark:text-font-important-dark">Activity</h2>
+            <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+                {% for card in activity_cards %}
+                    {% component "unfold/components/card.html" with href=card.href size="md" icon=card.icon %}
+                        {% component "unfold/components/text.html" %}{{ card.title }}{% endcomponent %}
+                        {% component "unfold/components/title.html" %}{{ card.value }}{% endcomponent %}
+                        {% if card.help %}<p class="mt-1 text-xs text-font-subtle-light dark:text-font-subtle-dark">{{ card.help }}</p>{% endif %}
+                        {% if card.warning %}<p class="mt-2 text-sm font-medium text-orange-700 dark:text-orange-400"><span class="material-symbols-outlined align-middle mr-1">warning</span>{{ card.warning }}</p>{% endif %}
+                    {% endcomponent %}
+                {% endfor %}
+            </div>
+        </div>
+
         <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             {% for card in cards %}
                 {% component "unfold/components/card.html" with href=card.href size="md" icon=card.icon %}

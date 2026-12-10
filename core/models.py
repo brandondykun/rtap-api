@@ -21,6 +21,8 @@ DEFAULT_IDLE_END_HOURS = 24
 DEFAULT_OP_PASS_HOURS = 72
 DEFAULT_MAX_HOSTED_MISSIONS = 100
 DEFAULT_UNCOVERED_GRACE_DAYS = 30
+# PowerSync Cloud Pro includes 1,000 peak concurrent clients: warn a while before.
+DEFAULT_SCALING_CHECK_DEVICES = 800
 
 # The rate strings DRF's SimpleRateThrottle parses: "<count>/<period>" (it reads the first letter).
 RATE_PATTERN = re.compile(r"^[1-9]\d*/(s|sec|second|m|min|minute|h|hour|d|day)$")
@@ -93,6 +95,14 @@ class SiteSettings(models.Model):
         db_default=DEFAULT_UNCOVERED_GRACE_DAYS,
         help_text="Days any mission kept on the server with nothing paying for it stays there, "
         "counted from when the daily sweep stamps it, before it is removed. At least 1.",
+    )
+    scaling_check_devices = models.PositiveIntegerField(
+        default=DEFAULT_SCALING_CHECK_DEVICES,
+        db_default=DEFAULT_SCALING_CHECK_DEVICES,
+        help_text="When the dashboard's Devices online now reaches this, it warns. Each device "
+        "with the app open is one PowerSync Cloud client: Pro includes 1,000 at the busiest "
+        "moment each month ($30 per 1,000 more, 3,000 at most), the Free plan 50. 0 turns the "
+        "warning off.",
     )
     max_upload_operations = models.PositiveIntegerField(
         default=DEFAULT_MAX_UPLOAD_OPERATIONS,
