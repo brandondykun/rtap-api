@@ -7,6 +7,11 @@
 # purge-deleted-accounts, runtime only (scope RUN_TIME) so the build never sees it.
 name: rtap-api
 region: nyc
+# The whole app: a deploy that fails (the old version keeps serving) or a domain or certificate
+# that breaks. Each service also has CPU, memory and restart alerts.
+alerts:
+  - rule: DEPLOYMENT_FAILED
+  - rule: DOMAIN_FAILED
 services:
   - name: web
     dockerfile_path: Dockerfile
@@ -18,6 +23,21 @@ services:
     http_port: 8080
     instance_count: 1
     instance_size_slug: apps-s-1vcpu-0.5gb
+    # Emailed to the account (Settings > Alert policies to change who). See ../docs/deploy.md.
+    alerts:
+      - rule: CPU_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      # Any restart (0.5: the spec refuses 0): usually a crash or running out of memory.
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 0.5
+        window: FIVE_MINUTES
     routes:
       - path: /
     health_check:
@@ -111,6 +131,21 @@ services:
     http_port: 8080
     instance_count: 1
     instance_size_slug: apps-s-1vcpu-0.5gb
+    # Emailed to the account (Settings > Alert policies to change who). See ../docs/deploy.md.
+    alerts:
+      - rule: CPU_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      # Any restart (0.5: the spec refuses 0): usually a crash or running out of memory.
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 0.5
+        window: FIVE_MINUTES
     routes:
       # Keep the prefix: App Platform strips a route's path by default, so /ws/v1/live/ would
       # reach uvicorn as /v1/live/ and match no websocket route.
@@ -161,6 +196,22 @@ services:
     http_port: 8080
     instance_count: 1
     instance_size_slug: apps-s-1vcpu-1gb
+    # Lower CPU line than web: one instance holds every open app's sync connection (about 100
+    # comfortably, 200 at most), so busy means it's time to scale.
+    alerts:
+      - rule: CPU_UTILIZATION
+        operator: GREATER_THAN
+        value: 70
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      # Any restart (0.5: the spec refuses 0): usually a crash or running out of memory.
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 0.5
+        window: FIVE_MINUTES
     routes:
       - path: /powersync
     health_check:
