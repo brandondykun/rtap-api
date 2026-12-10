@@ -2,7 +2,8 @@
 # with scripts/staging.sh up|down (App Platform's archive: no charge for its components while off; the
 # database cluster keeps running and keeps its data). Deploys from the staging branch.
 # Same as .do/app.yaml (production) except: the name and branch, its own database cluster, Valkey as a
-# container in the app instead of a managed cluster, test grants and live locations on. Keep the two in
+# container in the app instead of a managed cluster, PowerSync Cloud's Free plan instead of Pro, test
+# grants and live locations on. Keep the two in
 # step. First-time setup and the SECRET envs to set in the console: ../docs/deploy.md.
 name: rtap-api-staging
 region: nyc
@@ -65,10 +66,10 @@ services:
       - key: REVENUECAT_API_KEY
         type: SECRET
         scope: RUN_TIME
-      # The PowerSync service (the powersync component, routed at /powersync); empty means sync
-      # isn't offered (503 sync_unavailable).
+      # The PowerSync Cloud instance's URL (Free plan; set in the console: see ../docs/deploy.md).
+      # Empty means sync isn't offered (503 sync_unavailable).
       - key: POWERSYNC_URL
-        value: ${APP_URL}/powersync
+        type: SECRET
       # Live locations: on in staging (only testers use it; production waits for the Privacy update).
       - key: LIVE_LOCATIONS_ENABLED
         value: "true"
@@ -163,36 +164,6 @@ services:
     instance_size_slug: apps-s-1vcpu-0.5gb
     health_check:
       port: 6379
-  # PowerSync (sync streams to the app): the official image with powersync/service.deploy.yaml baked in.
-  # App Platform strips the /powersync prefix, so the service sees /sync/stream etc. Setup: ../docs/deploy.md.
-  - name: powersync
-    dockerfile_path: powersync/Dockerfile
-    source_dir: powersync
-    github:
-      repo: brandondykun/rtap-api
-      branch: staging
-      deploy_on_push: true
-    http_port: 8080
-    instance_count: 1
-    instance_size_slug: apps-s-1vcpu-1gb
-    routes:
-      - path: /powersync
-    health_check:
-      port: 8080
-    envs:
-      # The replication user's URI (powersync_role) on the rtap database.
-      - key: PS_DATA_SOURCE_URI
-        type: SECRET
-        scope: RUN_TIME
-      # PowerSync's own storage: the powersync_storage database on the same cluster.
-      - key: PS_STORAGE_URI
-        value: postgresql://${db.USERNAME}:${db.PASSWORD}@${db.HOSTNAME}:${db.PORT}/powersync_storage
-      - key: PS_PG_CA
-        value: ${db.CA_CERT}
-      - key: PS_JWKS_URI
-        value: ${APP_URL}/api/v1/auth/jwks.json
-      - key: NODE_OPTIONS
-        value: --max-old-space-size=800
 jobs:
   - name: migrate
     kind: PRE_DEPLOY

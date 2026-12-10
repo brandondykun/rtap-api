@@ -11,3 +11,4 @@ staticfiles/
 .claude/scheduled_tasks.lock
 .jwt-dev-key.pem
 .dev-data/
+.env.powersync.*

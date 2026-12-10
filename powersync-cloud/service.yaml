@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://unpkg.com/@powersync/cli-schemas@latest/json-schema/service-config.json
+# PowerSync Cloud service config, shared by staging (Free plan) and production (Pro). Every value that
+# differs comes from the environment's env file (scripts/powersync-cloud.sh loads it); secrets are never
+# committed. Local development uses ../powersync/service.yaml (self-hosted in docker-compose) instead.
+_type: cloud
+
+# Shown in the PowerSync dashboard: rtap-staging or rtap-production.
+name: !env PS_INSTANCE_NAME
+
+# Next to the NYC database. Can't be changed after the first deploy.
+region: us
+
+replication:
+  connections:
+    - type: postgresql
+      # The DigitalOcean cluster's public host and port, database defaultdb.
+      hostname: !env PS_DATABASE_HOST
+      port: !env PS_DATABASE_PORT::number
+      database: !env PS_DATABASE_NAME
+      # The dedicated replication user (REPLICATION, read-only grants): never doadmin.
+      username: powersync_role
+      password:
+        # Stored as a Cloud secret on deploy; supplied again by each service-config deploy.
+        secret: !env PS_DATABASE_PASSWORD
+      # DigitalOcean's clusters use their own CA: verify-full against the cluster's CA certificate.
+      sslmode: verify-full
+      cacert: !env PS_PG_CA
+
+client_auth:
+  # The API's public keys; PowerSync fetches them every few minutes.
+  jwks_uri: !env PS_JWKS_URI
+  # The API's sync passes carry aud rtap-sync (accounts/tokens.py encode_sync). Its access tokens
+  # (aud rtap) and refresh tokens must not open sync, so only this audience is added.
+  additional_audiences:
+    - rtap-sync

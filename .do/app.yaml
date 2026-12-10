@@ -3,12 +3,13 @@
 #   doctl apps update <app-id> --spec .do/app.yaml
 # Production. Staging is .do/staging.yaml (keep the two in step). First-time setup and the SECRET envs
 # to set in the console (DJANGO_SECRET_KEY, JWT_PRIVATE_KEY, EMAIL_HOST_PASSWORD, REVENUECAT_*,
-# PS_DATA_SOURCE_URI): ../docs/deploy.md. JWT_PRIVATE_KEY is on web, live, migrate and
+# POWERSYNC_URL): ../docs/deploy.md. JWT_PRIVATE_KEY is on web, live, migrate and
 # purge-deleted-accounts, runtime only (scope RUN_TIME) so the build never sees it.
 name: rtap-api
 region: nyc
 # The whole app: a deploy that fails (the old version keeps serving) or a domain or certificate
-# that breaks. Each service also has CPU, memory and restart alerts.
+# that breaks. Each service also has CPU, memory and restart alerts (PowerSync Cloud has its own
+# usage page).
 alerts:
   - rule: DEPLOYMENT_FAILED
   - rule: DOMAIN_FAILED
@@ -85,10 +86,10 @@ services:
       - key: REVENUECAT_API_KEY
         type: SECRET
         scope: RUN_TIME
-      # The PowerSync service (the powersync component, routed at /powersync); empty means sync
-      # isn't offered (503 sync_unavailable).
+      # The PowerSync Cloud instance's URL (Pro plan; set in the console: see ../docs/deploy.md).
+      # Empty means sync isn't offered (503 sync_unavailable).
       - key: POWERSYNC_URL
-        value: ${APP_URL}/powersync
+        type: SECRET
       # Live locations (see docs/superpowers/notes/2026-11-29-live-locations-production.md). Keep
       # "false" until the updated Privacy Policy is published; then set "true" on web and live.
       - key: LIVE_LOCATIONS_ENABLED
@@ -184,52 +185,6 @@ services:
         value: "false"
       - key: LIVE_LOCATIONS_ENABLED
         value: "false"
-  # PowerSync (sync streams to the app): the official image with powersync/service.deploy.yaml baked in.
-  # App Platform strips the /powersync prefix, so the service sees /sync/stream etc. Setup: ../docs/deploy.md.
-  - name: powersync
-    dockerfile_path: powersync/Dockerfile
-    source_dir: powersync
-    github:
-      repo: brandondykun/rtap-api
-      branch: main
-      deploy_on_push: true
-    http_port: 8080
-    instance_count: 1
-    instance_size_slug: apps-s-1vcpu-1gb
-    # Lower CPU line than web: one instance holds every open app's sync connection (about 100
-    # comfortably, 200 at most), so busy means it's time to scale.
-    alerts:
-      - rule: CPU_UTILIZATION
-        operator: GREATER_THAN
-        value: 70
-        window: TEN_MINUTES
-      - rule: MEM_UTILIZATION
-        operator: GREATER_THAN
-        value: 80
-        window: TEN_MINUTES
-      # Any restart (0.5: the spec refuses 0): usually a crash or running out of memory.
-      - rule: RESTART_COUNT
-        operator: GREATER_THAN
-        value: 0.5
-        window: FIVE_MINUTES
-    routes:
-      - path: /powersync
-    health_check:
-      port: 8080
-    envs:
-      # The replication user's URI (powersync_role) on the rtap database.
-      - key: PS_DATA_SOURCE_URI
-        type: SECRET
-        scope: RUN_TIME
-      # PowerSync's own storage: the powersync_storage database on the same cluster.
-      - key: PS_STORAGE_URI
-        value: postgresql://${db.USERNAME}:${db.PASSWORD}@${db.HOSTNAME}:${db.PORT}/powersync_storage
-      - key: PS_PG_CA
-        value: ${db.CA_CERT}
-      - key: PS_JWKS_URI
-        value: ${APP_URL}/api/v1/auth/jwks.json
-      - key: NODE_OPTIONS
-        value: --max-old-space-size=800
 jobs:
   - name: migrate
     kind: PRE_DEPLOY

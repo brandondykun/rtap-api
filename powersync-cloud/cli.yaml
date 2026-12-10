@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://unpkg.com/@powersync/cli-schemas@latest/json-schema/cli-config.json
+# Links this folder to a PowerSync Cloud instance: staging or production, picked by
+# scripts/powersync-cloud.sh from that environment's git-ignored env file (see README.md).
+type: cloud
+instance_id: !env PS_INSTANCE_ID

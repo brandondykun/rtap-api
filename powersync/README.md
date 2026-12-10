@@ -1,7 +1,7 @@
 # PowerSync (local)
 
 The sync service the app streams mission data from. Config: `service.yaml` (connections, auth) and
-`sync-config.yaml` (what each user receives). Deployed (staging and production): `Dockerfile` + `service.deploy.yaml`, set up as in `../../docs/deploy.md`; database notes in `../docs/superpowers/notes/2026-11-23-powersync-production.md`.
+`sync-config.yaml` (what each user receives). Deployed (staging and production): PowerSync Cloud (Free and Pro plans), config in `../powersync-cloud/` (its `sync-config.yaml` links to this one), deployed with `../scripts/powersync-cloud.sh`, set up as in `../../docs/deploy.md`; database notes in `../docs/superpowers/notes/2026-11-23-powersync-production.md`.
 
 ## Run
 
