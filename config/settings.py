@@ -264,8 +264,8 @@ REST_FRAMEWORK = {
 DJANGO_ADMIN_PATH = os.environ.get("DJANGO_ADMIN_PATH", "admin/")
 
 UNFOLD = {
-    "SITE_TITLE": "rtap admin",
-    "SITE_HEADER": "rtap",
+    "SITE_TITLE": "RTAP admin",
+    "SITE_HEADER": "RTAP",
     "SITE_SYMBOL": "map",
     "SITE_URL": "/api/docs/",
     "DASHBOARD_CALLBACK": "accounts.admin_dashboard.dashboard_callback",

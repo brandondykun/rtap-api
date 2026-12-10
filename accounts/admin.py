@@ -20,14 +20,14 @@ from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
-from unfold.admin import TabularInline
+from unfold.admin import StackedInline, TabularInline
 from unfold.contrib.filters.admin import RadioFilter, RangeDateFilter, RangeDateTimeFilter
 from unfold.decorators import action, display
 from unfold.enums import ActionVariant
 from unfold.forms import AdminPasswordChangeForm
 
 from core.admin import BaseAdmin, log_admin_action, redirect_after_action
-from subscriptions.models import Subscription
+from subscriptions.models import STORE_SOURCES, Subscription
 
 from . import codes, emails, lifecycle, sessions
 from .admin_forms import UserChangeForm, UserCreationForm
@@ -150,14 +150,65 @@ class TermsAcceptanceInline(TabularInline):
         return False
 
 
-class SubscriptionInline(TabularInline):
+SUBSCRIPTION_FIELDS = ("plan", "kind", "source", "starts_at", "expires_at", "note")
+GRANT_SOURCES = (Subscription.Source.ADMIN, Subscription.Source.DEV)
+
+
+class SubscriptionInline(StackedInline):
+    """Free access given here (and dev test grants): editable cards, closed to a title (access,
+    status icon, date) until clicked. Stacked, not a table: six inputs on one line were too
+    narrow to read. New access comes from the grant form (linked above the cards), which picks
+    the dates; a blank card here would open closed and ask for them by hand."""
+
     model = Subscription
     tab = True
-    verbose_name_plural = "Subscriptions"
-    fields = ("plan", "kind", "source", "starts_at", "expires_at", "note")
+    verbose_name = "Free access"
+    verbose_name_plural = "Free access"
+    fields = SUBSCRIPTION_FIELDS
     ordering = ("-created_at",)
     extra = 0
     per_page = 20
+    collapsible = True
+    template_before = "admin/accounts/user/free_access_help.html"
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).exclude(source__in=STORE_SOURCES)
+
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        if db_field.name == "source":
+            kwargs["choices"] = [c for c in Subscription.Source.choices if c[0] in GRANT_SOURCES]
+            kwargs["initial"] = Subscription.Source.ADMIN
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
+
+
+class StorePurchaseInline(StackedInline):
+    """App Store and Google Play purchases, as RevenueCat last reported them: read-only, since the
+    next report for this customer rewrites them (a change made here wouldn't last)."""
+
+    model = Subscription
+    tab = True
+    verbose_name = "Store purchase"
+    verbose_name_plural = "Store purchases"
+    fields = (*SUBSCRIPTION_FIELDS[:-1], "store_product_id")
+    readonly_fields = fields
+    ordering = ("-created_at",)
+    extra = 0
+    per_page = 20
+    can_delete = False
+    collapsible = True
+    template_before = "admin/accounts/user/store_purchases_help.html"
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(source__in=STORE_SOURCES)
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 # Users
@@ -201,7 +252,13 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
     )
     ordering = ("-date_joined",)
     filter_horizontal = ("groups", "user_permissions")
-    inlines = (SubscriptionInline, SessionInline, EmailCodeInline, TermsAcceptanceInline)
+    inlines = (
+        SubscriptionInline,
+        StorePurchaseInline,
+        SessionInline,
+        EmailCodeInline,
+        TermsAcceptanceInline,
+    )
 
     readonly_fields = (
         "public_id",

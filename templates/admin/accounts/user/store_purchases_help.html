@@ -1,0 +1,12 @@
+{% comment %}
+Above the user's Store purchases: what they are and why they can't be changed here (also says something when there are none).
+{% endcomment %}
+<div class="mb-4 px-3 py-3 text-sm text-font-subtle-light dark:text-font-subtle-dark">
+    <p>
+        Subscriptions and Op Passes bought in the App Store or Google Play, as the store last reported them.
+        They're read-only here: the store's next update would undo a change. To give this user more, add free access on the Free access tab.
+    </p>
+    {% if not inline_admin_formset.formset.forms %}
+        <p class="mt-2">No purchases yet.</p>
+    {% endif %}
+</div>

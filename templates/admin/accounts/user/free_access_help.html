@@ -1,0 +1,18 @@
+{% comment %}
+Above the user's Free access cards: how staff give free access, with the grant form for this user.
+{% endcomment %}
+<div class="flex flex-col gap-2 mb-4 px-3 py-3 text-sm text-font-subtle-light dark:text-font-subtle-dark">
+    <p>
+        <strong class="text-font-important-light dark:text-font-important-dark">To give this user free access</strong>,
+        open <a class="font-medium text-primary-600 dark:text-primary-500" href="{% url 'admin:subscriptions_subscription_add' %}?user={{ original.pk }}">Give free access</a>
+        and choose the tier and how long it lasts (1, 3, 6 or 12 months, or lifetime). It starts as soon as you save.
+        For a free Op Pass, set Kind to Op Pass there: its clock starts when they use it.
+    </p>
+    <p>
+        Click a grant below to see or change it. To end one early, set Expires at to now.
+        App Store and Google Play purchases are on the Store purchases tab, read-only: the stores keep those up to date.
+    </p>
+    {% if not inline_admin_formset.formset.forms %}
+        <p>No free access yet.</p>
+    {% endif %}
+</div>

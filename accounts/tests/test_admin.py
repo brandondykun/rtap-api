@@ -15,6 +15,7 @@ from accounts.models import EmailCode, RetiredPublicId, Session, User
 from accounts.sessions import start_session
 from accounts.tests.test_email_failures import use_failing_mail
 from conftest import PASSWORD
+from subscriptions.models import Subscription
 
 ADMIN_EMAIL = "admin@example.com"
 
@@ -414,6 +415,8 @@ def change_form_data(user, **overrides):
         "date_joined_1": user.date_joined.strftime("%H:%M:%S"),
         "subscriptions-TOTAL_FORMS": "0",
         "subscriptions-INITIAL_FORMS": "0",
+        "subscriptions-2-TOTAL_FORMS": "0",
+        "subscriptions-2-INITIAL_FORMS": "0",
         "sessions-TOTAL_FORMS": "0",
         "sessions-INITIAL_FORMS": "0",
         "email_codes-TOTAL_FORMS": "0",
@@ -650,3 +653,37 @@ def test_session_admin_end_session_already_ended(admin_client, user):
     session.refresh_from_db()
     assert session.revoke_reason == "sign_out"
     assert not LogEntry.objects.filter(object_id=str(session.pk)).exists()
+
+
+def _inlines(resp):
+    return {i.opts.verbose_name_plural: i for i in resp.context["inline_admin_formsets"]}
+
+
+def test_free_access_and_store_purchases_are_separate_tabs(admin_client, user):
+    now = timezone.now()
+    grant = Subscription.objects.create(user=user, source="admin", starts_at=now)
+    bought = Subscription.objects.create(user=user, source="app_store", starts_at=now)
+    resp = admin_client.get(change_url(user))
+    inlines = _inlines(resp)
+    free, store = inlines["Free access"], inlines["Store purchases"]
+    assert [f.instance for f in free.formset.forms] == [grant]
+    assert [f.instance for f in store.formset.forms] == [bought]
+    # A purchase is read-only: RevenueCat's next report would undo a change made here.
+    assert not store.has_change_permission and not store.has_add_permission
+    assert free.has_change_permission
+    # Both list closed cards; new free access comes from the grant form, not a blank card.
+    assert free.opts.collapsible and store.opts.collapsible
+    assert not free.has_add_permission
+    # A grant made here is free access or a dev test grant, never a fake store purchase.
+    source_choices = [c[0] for c in free.formset.empty_form.fields["source"].choices]
+    assert source_choices == ["admin", "dev"]
+
+
+def test_free_access_tab_says_how_and_links_the_grant_form_for_this_user(admin_client, user):
+    body = admin_client.get(change_url(user)).content.decode()
+    assert "To give this user free access" in body
+    assert "No free access yet." in body
+    grant_url = reverse("admin:subscriptions_subscription_add") + f"?user={user.pk}"
+    assert f'href="{grant_url}"' in body
+    form = admin_client.get(grant_url).context["adminform"].form
+    assert str(form.initial["user"]) == str(user.pk)

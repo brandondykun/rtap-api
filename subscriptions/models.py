@@ -110,6 +110,12 @@ class Subscription(models.Model):
             return f"{name}, no end"
         return f"{name} until {self.expires_at:%Y-%m-%d %H:%M}"
 
+    def get_inline_title(self):
+        """The admin card's title (unfold): access, status icon and its date."""
+        from .inline_title import inline_title
+
+        return inline_title(self)
+
     @property
     def from_store(self) -> bool:
         return self.source in STORE_SOURCES
