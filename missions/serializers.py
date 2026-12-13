@@ -295,6 +295,16 @@ class MissionIdentityRequestSerializer(serializers.Serializer):
         error_messages={"max_length": "Rank can be up to 24 characters."},
         help_text="The rank for this mission only; '' goes back to the account's.",
     )
+    role = serializers.RegexField(
+        r"^(1[12]\d{4})?$",
+        required=False,
+        allow_blank=True,
+        error_messages={"invalid": "Pick a role from the list."},
+        help_text=(
+            "A 2525D dismounted individual entity (6 digits, 11xxxx or 12xxxx); '' is Unspecified."
+        ),
+    )
+    leader = serializers.BooleanField(required=False, help_text="Show the leader mark.")
 
     def validate_callsign(self, value: str) -> str:
         try:
@@ -312,3 +322,7 @@ class MissionIdentitySerializer(serializers.Serializer):
     )
     mission_rank = serializers.CharField(help_text="Set for this mission; '' follows the account.")
     callsign_note = serializers.CharField(help_text="'numbered' or 'kept' when set automatically.")
+    mission_role = serializers.CharField(
+        help_text="Role entity for this mission; '' is Unspecified."
+    )
+    mission_leader = serializers.BooleanField(help_text="Whether the leader mark shows.")

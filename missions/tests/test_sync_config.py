@@ -65,7 +65,13 @@ def test_stream_syncs_whether_the_mission_runs():
 
 def test_stream_syncs_the_member_s_mission_identity():
     columns = _one("mission_members AS synced_mission_members").split(" FROM ")[0]
-    for c in ("mission_callsign", "mission_rank", "callsign_note"):
+    for c in (
+        "mission_callsign",
+        "mission_rank",
+        "callsign_note",
+        "mission_role",
+        "mission_leader",
+    ):
         assert c in columns
 
 

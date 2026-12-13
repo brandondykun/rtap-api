@@ -21,10 +21,11 @@ class MissionIdentityView(APIView):
 
     @extend_schema(
         tags=["Members"],
-        summary="Set my callsign and rank for this mission",
+        summary="Set my callsign, rank, role and leader mark for this mission",
         description=(
-            "Any active member, subscribed or not. Send either or both; '' goes back to the"
-            " account's. A value equal to the account's is stored as '' (it follows the account)."
+            "Any active member, subscribed or not. Send any of callsign, rank, role and leader;"
+            " '' goes back to the account's (a role of '' is Unspecified). A callsign or rank"
+            " equal to the account's is stored as '' (it follows the account)."
             " Setting a callsign clears its automatic note. A callsign another active member"
             " shows is `callsign_taken` (409). Not an active member is 404."
         ),
@@ -61,6 +62,10 @@ class MissionIdentityView(APIView):
             if "rank" in data:
                 value = data["rank"]
                 member.mission_rank = "" if value == user.rank else value
+            if "role" in data:
+                member.mission_role = data["role"]
+            if "leader" in data:
+                member.mission_leader = data["leader"]
             member.save()
             if member.callsign != before:
                 events.record_callsign_changed(mission, user, before, member.callsign)

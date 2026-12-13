@@ -211,6 +211,10 @@ class MissionMember(models.Model):
     mission_callsign = models.CharField(max_length=16, blank=True, default="", db_default="")
     mission_rank = models.CharField(max_length=24, blank=True, default="", db_default="")
     callsign_note = models.CharField(max_length=16, blank=True, default="", db_default="")
+    # Their role in this mission: a 2525D dismounted individual entity (6 digits), '' for
+    # Unspecified, and whether they carry the leader mark. Set only by the member.
+    mission_role = models.CharField(max_length=6, blank=True, default="", db_default="")
+    mission_leader = models.BooleanField(default=False, db_default=False)
     # When the note was last set (null without one): a phone tells a note set while it had the
     # mission from one set before it, and only tells the person about the first kind.
     callsign_note_at = models.DateTimeField(null=True, blank=True)

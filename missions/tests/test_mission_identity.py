@@ -24,6 +24,8 @@ def test_a_member_sets_and_clears_their_mission_callsign_and_rank():
         "mission_callsign": "GHOST",
         "mission_rank": "lt",
         "callsign_note": "",
+        "mission_role": "",
+        "mission_leader": False,
     }
     assert mc.patch(url, {"callsign": "", "rank": ""}, format="json").json()["callsign"] == "HAWK"
 
@@ -106,3 +108,49 @@ def test_clearing_into_an_account_callsign_another_member_now_shows_is_refused()
     res = mc.patch(url, {"callsign": ""}, format="json")
     assert res.status_code == 409
     assert res.json()["code"] == "callsign_taken"
+
+
+def test_a_member_sets_role_and_leader():
+    _, member, mission, url = setup()
+    res = client_for(member).patch(url, {"role": "110102", "leader": True}, format="json")
+    assert res.status_code == 200
+    assert (res.json()["mission_role"], res.json()["mission_leader"]) == ("110102", True)
+    row = MissionMember.objects.get(mission=mission, user=member)
+    assert (row.mission_role, row.mission_leader) == ("110102", True)
+
+
+def test_role_and_leader_default_to_unspecified():
+    _, member, mission, _ = setup()
+    row = MissionMember.objects.get(mission=mission, user=member)
+    assert (row.mission_role, row.mission_leader) == ("", False)
+
+
+def test_a_callsign_only_change_keeps_the_role():
+    _, member, _, url = setup()
+    mc = client_for(member)
+    mc.patch(url, {"role": "110301", "leader": True}, format="json")
+    body = mc.patch(url, {"callsign": "GHOST"}, format="json").json()
+    assert (body["mission_role"], body["mission_leader"]) == ("110301", True)
+
+
+def test_a_role_only_change_logs_nothing():
+    _, member, mission, url = setup()
+    client_for(member).patch(url, {"role": "110102", "leader": True}, format="json")
+    assert not MissionEvent.objects.filter(mission=mission, action="callsign_changed").exists()
+
+
+@pytest.mark.parametrize("role", ["1101", "130101", "11010a", "1101011", "abc"])
+def test_bad_roles_are_field_errors(role):
+    _, member, _, url = setup()
+    res = client_for(member).patch(url, {"role": role}, format="json")
+    assert res.status_code == 400
+    assert res.json()["fields"]["role"]
+
+
+def test_an_empty_role_is_unspecified():
+    _, member, _, url = setup()
+    mc = client_for(member)
+    mc.patch(url, {"role": "110102"}, format="json")
+    res = mc.patch(url, {"role": ""}, format="json")
+    assert res.status_code == 200
+    assert res.json()["mission_role"] == ""
