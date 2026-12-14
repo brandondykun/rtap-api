@@ -92,6 +92,13 @@ class JoinRequestSerializer(serializers.ModelSerializer):
         return join_request.mission.members.filter(state=MissionMember.State.ACTIVE).count()
 
 
+class WaitingRequestsSerializer(serializers.Serializer):
+    """How many join requests wait on one mission the user can approve."""
+
+    mission_id = serializers.UUIDField()
+    count = serializers.IntegerField(min_value=1)
+
+
 class MissionJoinRequestSerializer(serializers.ModelSerializer):
     """A pending request to join a mission, as its approvers see it."""
 

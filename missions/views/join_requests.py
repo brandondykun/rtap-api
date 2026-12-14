@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Count, Q
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
@@ -23,6 +24,7 @@ from missions.serializers import (
     JoinRequestCreateSerializer,
     JoinRequestSerializer,
     MissionJoinRequestSerializer,
+    WaitingRequestsSerializer,
 )
 from subscriptions.entitlements import require_can_join
 
@@ -181,6 +183,37 @@ class MyJoinRequestDetailView(APIView):
                 events.record_join_request(mission, request.user, join_request, events.CANCELLED)
             join_request.delete()
         return Response(status=204)
+
+
+class WaitingRequestsView(APIView):
+    permission_classes = BASE_PERMISSIONS
+
+    @extend_schema(
+        tags=["Join requests"],
+        summary="Requests waiting on my missions",
+        description=(
+            "For each mission the signed-in user can approve requests on (they own it, or are an"
+            " active member while it lets members invite), how many join requests wait: missions"
+            " with none aren't listed. For the app's indicators; the requests themselves come from"
+            " the mission's own list."
+        ),
+        responses={200: WaitingRequestsSerializer(many=True), **error_responses(401, 403)},
+    )
+    def get(self, request):
+        user = request.user
+        member_of = MissionMember.objects.filter(
+            user=user, state=MissionMember.State.ACTIVE
+        ).values("mission_id")
+        rows = (
+            Mission.objects.filter(deleted_at__isnull=True)
+            .filter(Q(owner=user) | Q(members_can_invite=True, pk__in=member_of))
+            .annotate(count=Count("join_requests", filter=Q(join_requests__state=PENDING)))
+            .filter(count__gt=0)
+            .order_by("pk")
+            .values("pk", "count")
+        )
+        data = [{"mission_id": row["pk"], "count": row["count"]} for row in rows]
+        return Response(WaitingRequestsSerializer(data, many=True).data)
 
 
 class MissionJoinRequestsView(APIView):

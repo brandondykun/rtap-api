@@ -114,6 +114,11 @@ urlpatterns = [
     ),
     path("join-requests/", join_requests.MyJoinRequestsView.as_view(), name="my-join-requests"),
     path(
+        "join-requests/waiting/",
+        join_requests.WaitingRequestsView.as_view(),
+        name="waiting-join-requests",
+    ),
+    path(
         "join-requests/<uuid:request_id>/",
         join_requests.MyJoinRequestDetailView.as_view(),
         name="my-join-request-detail",

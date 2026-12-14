@@ -130,3 +130,21 @@ def test_deleting_a_mission_outright_stamps_nobody_and_succeeds():
     clear()
     Mission.objects.filter(pk=mission.pk).delete()
     assert stamped() == set()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_turning_members_can_invite_on_or_off_stamps_the_members(on):
+    owner, member, other, mission = setup(members_can_invite=not on)
+    response = client_for(owner).patch(
+        f"/api/v1/missions/{mission.id}/settings/", {"members_can_invite": on}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    assert {owner.id, member.id} <= stamped()
+
+
+def test_saving_the_switch_unchanged_stamps_nobody():
+    owner, member, other, mission = setup(members_can_invite=True)
+    client_for(owner).patch(
+        f"/api/v1/missions/{mission.id}/settings/", {"members_can_invite": True}, format="json"
+    )
+    assert stamped() == set()

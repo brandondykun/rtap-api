@@ -6,8 +6,9 @@ from rest_framework.views import APIView
 
 from core.permissions import IsEmailConfirmed
 from core.schema import error_responses
+from missions import inbox
 from missions.access import lock_owned_mission_or_error, visible_mission_or_404
-from missions.models import new_join_code
+from missions.models import MissionMember, new_join_code
 from missions.serializers import JoinCodeSerializer, MissionSettingsSerializer
 
 BASE_PERMISSIONS = [IsAuthenticated, IsEmailConfirmed]
@@ -32,8 +33,17 @@ class MissionSettingsView(APIView):
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             mission = lock_owned_mission_or_error(request.user, mission_id)
-            mission.members_can_invite = serializer.validated_data["members_can_invite"]
+            on = serializer.validated_data["members_can_invite"]
+            changed = mission.members_can_invite != on
+            mission.members_can_invite = on
             mission.save(update_fields=["members_can_invite"])
+            if changed:
+                # Who approves changed: every member's waiting-request counts may differ now.
+                inbox.stamp(
+                    MissionMember.objects.filter(
+                        mission=mission, state=MissionMember.State.ACTIVE
+                    ).values_list("user_id", flat=True)
+                )
         return Response(MissionSettingsSerializer(mission).data)
 
 
