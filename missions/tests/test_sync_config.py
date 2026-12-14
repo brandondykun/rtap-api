@@ -85,3 +85,13 @@ def test_sync_config_has_location_stopped_at():
     # Members' phones learn the owner stopped everyone's location sharing even while offline.
     columns = _one("FROM missions AS synced_missions").split(" FROM ")[0]
     assert "location_stopped_at" in columns
+
+
+def test_inbox_stream_sends_each_user_only_their_own_stamp():
+    stream = yaml.safe_load(CONFIG.read_text())["streams"]["my_inbox"]
+    assert stream["auto_subscribe"] is True
+    [query] = stream["queries"]
+    columns, rest = query.split(" FROM ")
+    assert "CAST(id AS TEXT) AS id" in columns and "changed_at" in columns
+    assert rest.startswith("user_inboxes AS synced_inbox ")
+    assert rest.split(" WHERE ")[1] == "id = auth.user_id()"

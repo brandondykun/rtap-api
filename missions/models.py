@@ -298,6 +298,27 @@ class MissionJoinRequest(models.Model):
         return f"{self.user_id} requests {self.mission_id}"
 
 
+class Inbox(models.Model):
+    """When something about a user's invites or join requests last changed (`missions/inbox.py`):
+    synced to that user only, so their devices fetch the lists again instead of polling."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        primary_key=True,
+        db_column="id",
+        on_delete=models.CASCADE,
+        related_name="inbox",
+    )
+    changed_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "user_inboxes"
+        verbose_name_plural = "inboxes"
+
+    def __str__(self):
+        return f"inbox of {self.user_id}"
+
+
 class MissionDeparture(models.Model):
     """A membership that ended; kept so the user's phones can keep a copy and show a notice."""
 

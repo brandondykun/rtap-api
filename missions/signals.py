@@ -2,16 +2,23 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from types import MappingProxyType
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from accounts.models import User
 from subscriptions.models import Subscription
 
-from . import deleted_rows, events, identity
+from . import deleted_rows, events, identity, inbox
 from .lifecycle import delete_mission, has_recent_departures
-from .models import MapItemOverlay, MapItemOverlayAlias, Mission, MissionInvite, MissionMember
+from .models import (
+    MapItemOverlay,
+    MapItemOverlayAlias,
+    Mission,
+    MissionInvite,
+    MissionJoinRequest,
+    MissionMember,
+)
 from .sharing import host_cover_changed
 
 
@@ -167,3 +174,30 @@ def cover_changed(sender, instance, **kwargs):
     """A host's subscription or Op Pass changed: when their running missions stop follows
     (synced)."""
     host_cover_changed(instance.user_id)
+
+
+def _own_change(origin, model) -> bool:
+    """Whether a delete started with the invite or request itself (one, or a queryset of them),
+    not a cascade from its user or mission: those stamp nobody (a user being deleted can't take
+    a new inbox row, and a mission deleted outright has no pending lists to show)."""
+    if isinstance(origin, model):
+        return True
+    return isinstance(origin, QuerySet) and origin.model is model
+
+
+@receiver(post_save, sender=MissionInvite, dispatch_uid="missions_inbox_invite_saved")
+@receiver(post_save, sender=MissionJoinRequest, dispatch_uid="missions_inbox_request_saved")
+def stamp_inbox_on_save(sender, instance, **kwargs):
+    """A new or answered invite or request: tell the people whose lists it changes."""
+    user_id = instance.invited_user_id if sender is MissionInvite else instance.user_id
+    inbox.stamp_for(instance.mission_id, user_id)
+
+
+@receiver(post_delete, sender=MissionInvite, dispatch_uid="missions_inbox_invite_deleted")
+@receiver(post_delete, sender=MissionJoinRequest, dispatch_uid="missions_inbox_request_deleted")
+def stamp_inbox_on_delete(sender, instance, origin=None, **kwargs):
+    """A cancelled, accepted or declined invite or request goes: the same people."""
+    if not _own_change(origin, sender):
+        return
+    user_id = instance.invited_user_id if sender is MissionInvite else instance.user_id
+    inbox.stamp_for(instance.mission_id, user_id)
