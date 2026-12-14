@@ -117,6 +117,9 @@ class Session(models.Model):
     last_refreshed_at = models.DateTimeField(default=timezone.now)
     generation = models.PositiveIntegerField(default=0)
     rotated_at = models.DateTimeField(null=True, blank=True)
+    # A late retry of the previous key (after a lost reply) was let through since the device last
+    # refreshed with its newest key; one more would be reuse.
+    late_retry_used = models.BooleanField(default=False)
     revoked_at = models.DateTimeField(null=True, blank=True)
     revoke_reason = models.CharField(max_length=20, choices=RevokeReason.choices, blank=True)
 

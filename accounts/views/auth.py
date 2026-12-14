@@ -141,9 +141,11 @@ class RefreshView(OpenView):
         summary="Refresh tokens",
         description=(
             "Swap a refresh token for a new token pair when the access token expires. Refresh"
-            " tokens rotate: each one works once, and the app must store the new pair. Retrying"
-            " the previous token shortly after a lost response still works; reusing an old token"
-            " otherwise ends the whole session (401), which means sign in again."
+            " tokens rotate: each one works once, and the app must store the new pair. After a"
+            " lost response, keep the previous token and retry with it: shortly after, it gets a"
+            " working pair; later (say, back online hours on), it gets one once, until the app"
+            " refreshes with its newest token again. Reusing an old token otherwise ends the"
+            " whole session (401), which means sign in again."
         ),
         request=RefreshSerializer,
         responses={200: TokenPairSerializer, **error_responses(400, 401, 429)},

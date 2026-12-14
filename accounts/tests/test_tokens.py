@@ -174,14 +174,69 @@ def test_refresh_retry_at_grace_edge(user, monkeypatch):
     assert Session.objects.get().revoked_at is None
 
 
-def test_reuse_after_grace_revokes(user, monkeypatch):
-    pair = start_session(user)
-    newest = refresh(pair.refresh)
-    travel(monkeypatch, timedelta(seconds=31))
-    assert_error("session_revoked", refresh, pair.refresh)
-    assert_error("session_revoked", refresh, newest.refresh)
+def ago(monkeypatch, real_now, delta):
+    """Sets Django's clock to `delta` before `real_now` (tokens are minted in the past: PyJWT keeps
+    the real clock, and refuses one issued in its future)."""
+    monkeypatch.setattr(timezone, "now", lambda: real_now - delta)
+
+
+def test_late_retry_after_a_lost_reply_recovers(user, monkeypatch):
+    # The reply to a refresh never arrived, and the device came back online a day later with the key
+    # it still has: it gets a working pair, a step on, and stays signed in.
+    now = timezone.now()
+    with monkeypatch.context() as m:
+        ago(m, now, timedelta(days=1))
+        pair = start_session(user)
+        lost = refresh(pair.refresh)
+    recovered = refresh(pair.refresh)
+    assert recovered.session.generation == lost.session.generation + 1
+    assert Session.objects.get().revoked_at is None
+    decode(recovered.access, "access")
+    assert refresh(recovered.refresh).session.is_live
+
+
+def test_late_retry_is_once_the_lost_pair_then_counts_as_reuse(user, monkeypatch):
+    # Someone copied the old key and used it late: they get a pair, but the device's own (newer) key
+    # then looks reused, and the sign-in ends for both.
+    now = timezone.now()
+    with monkeypatch.context() as m:
+        ago(m, now, timedelta(seconds=62))
+        pair = start_session(user)
+        device = refresh(pair.refresh)
+        ago(m, now, timedelta(seconds=31))
+        copied = refresh(pair.refresh)
+    assert_error("session_revoked", refresh, device.refresh)
+    assert_error("session_revoked", refresh, copied.refresh)
     session = Session.objects.get()
     assert session.revoke_reason == "reuse_detected" and session.revoked_at is not None
+
+
+def test_late_retry_twice_revokes(user, monkeypatch):
+    now = timezone.now()
+    with monkeypatch.context() as m:
+        ago(m, now, timedelta(seconds=62))
+        pair = start_session(user)
+        refresh(pair.refresh)
+        ago(m, now, timedelta(seconds=31))
+        refresh(pair.refresh)
+    assert_error("session_revoked", refresh, pair.refresh)
+    assert Session.objects.get().revoke_reason == "reuse_detected"
+
+
+def test_late_retry_works_again_once_back_in_step(user, monkeypatch):
+    # A normal refresh with the newest key shows the device is in step: a later lost reply
+    # recovers too.
+    now = timezone.now()
+    with monkeypatch.context() as m:
+        ago(m, now, timedelta(seconds=62))
+        pair = start_session(user)
+        refresh(pair.refresh)
+        ago(m, now, timedelta(seconds=31))
+        recovered = refresh(pair.refresh)
+        in_step = refresh(recovered.refresh)
+        refresh(in_step.refresh)
+    assert refresh(in_step.refresh).session.is_live
+    assert Session.objects.get().revoked_at is None
 
 
 def test_older_generation_revokes(user):

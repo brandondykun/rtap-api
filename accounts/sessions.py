@@ -37,11 +37,12 @@ def _issue(session: Session) -> TokenPair:
     )
 
 
-def _rotate(session: Session, now) -> None:
+def _rotate(session: Session, now, *, late_retry: bool = False) -> None:
     session.generation += 1
     session.rotated_at = now
     session.last_refreshed_at = now
-    session.save(update_fields=["generation", "rotated_at", "last_refreshed_at"])
+    session.late_retry_used = late_retry
+    session.save(update_fields=["generation", "rotated_at", "last_refreshed_at", "late_retry_used"])
 
 
 def _locked(**lookup) -> Session:
@@ -58,8 +59,11 @@ def start_session(user, device_label: str = "") -> TokenPair:
 
 
 def refresh(refresh_token: str) -> TokenPair:
-    """Rotate a refresh token. A retry of the previous token within the grace window gets a
-    working pair; any other reuse revokes the whole session."""
+    """Rotate a refresh token. The previous token is a retry after a lost reply: within the grace
+    window it gets a working pair at the same generation; later, once, it gets a new one a step on
+    (a device that was offline when the reply went missing). That once is spent until the device
+    refreshes with its newest token again. Any other reuse revokes the whole session: someone
+    else's copy then shows up as the older key, from them or from the device."""
     claims = decode(refresh_token, "refresh")
     gen = claims["gen"]
     grace = timedelta(seconds=settings.AUTH_REFRESH_GRACE_SECONDS)
@@ -80,6 +84,8 @@ def refresh(refresh_token: str) -> TokenPair:
             and now - session.rotated_at <= grace
         ):
             pass  # A retry after a lost response: same generation, no bump.
+        elif gen == session.generation - 1 and not session.late_retry_used:
+            _rotate(session, now, late_retry=True)  # A late retry: once, a step on.
         else:
             revoke(session, Session.RevokeReason.REUSE_DETECTED)
             ended = True
