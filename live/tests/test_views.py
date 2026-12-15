@@ -305,3 +305,38 @@ def test_delete_mission_position_503_when_off(mission, bob):
         response = client_for(bob).delete(url(mission))
     assert response.status_code == 503
     assert response.json()["code"] == "live_unavailable"
+
+
+def behind(user):
+    """Publish a newer Terms and Privacy pair, so the user (who agreed to the old one) is behind."""
+    from datetime import date
+
+    from accounts.tests.helpers import publish
+    from core.models import LegalDocument
+
+    publish(LegalDocument.Kind.TERMS, date(2030, 1, 1))
+    publish(LegalDocument.Kind.PRIVACY, date(2030, 1, 1))
+    return user
+
+
+def test_a_behind_account_can_still_stop_sharing_everywhere(bob, mission, live):
+    client = client_for(bob)
+    assert client.post(url(mission), body(), format="json").status_code == 204
+    behind(bob)
+    assert client.delete("/api/v1/live/position/").status_code == 204
+    assert live.snapshot(str(mission.id), T) == []
+
+
+def test_a_behind_account_can_still_stop_sharing_in_a_mission(bob, mission, live):
+    client = client_for(bob)
+    assert client.post(url(mission), body(), format="json").status_code == 204
+    behind(bob)
+    assert client.delete(url(mission)).status_code == 204
+    assert live.snapshot(str(mission.id), T) == []
+
+
+def test_a_behind_account_cant_share_a_position(bob, mission):
+    behind(bob)
+    response = client_for(bob).post(url(mission), body(), format="json")
+    assert response.status_code == 403
+    assert response.json()["code"] == "terms_needed"

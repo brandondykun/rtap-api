@@ -3,10 +3,12 @@ import uuid
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 SITE_SETTINGS_CACHE_KEY = "site_settings"
+# The current (Terms, Privacy) pair, cached by accounts.terms.current_versions.
+LEGAL_CACHE_KEY = "legal:current"
 
 DEFAULT_MAX_UPLOAD_OPERATIONS = 10_000
 DEFAULT_MAX_UPLOAD_BYTES = 10_485_760
@@ -232,7 +234,7 @@ class LegalDocument(models.Model):
                     code="published_immutable",
                 )
         super().save(*args, **kwargs)
-        cache.delete("legal:current")
+        self._clear_current_cache()
 
     def delete(self, *args, **kwargs):
         stored = self._stored()
@@ -241,8 +243,13 @@ class LegalDocument(models.Model):
                 "A published version can't be deleted.", code="published_immutable"
             )
         result = super().delete(*args, **kwargs)
-        cache.delete("legal:current")
+        self._clear_current_cache()
         return result
+
+    @staticmethod
+    def _clear_current_cache() -> None:
+        # Once committed: cleared earlier, a request in between could cache the old pair again.
+        transaction.on_commit(lambda: cache.delete(LEGAL_CACHE_KEY))
 
     @property
     def is_published(self) -> bool:

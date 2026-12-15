@@ -1,3 +1,4 @@
+from django.test import TestCase
 from django.utils import timezone
 
 from core.models import LegalDocument
@@ -11,11 +12,13 @@ def travel(monkeypatch, delta):
 
 
 def publish(kind, version):
-    """Create and publish a LegalDocument of this kind and version."""
-    document = LegalDocument.objects.create(
-        kind=kind, version=version, title=kind.label, body="Body"
-    )
-    document.publish()
+    """Create and publish a LegalDocument of this kind and version, as if committed: the cache of
+    the current pair is cleared on commit, which a test's own transaction never reaches."""
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        document = LegalDocument.objects.create(
+            kind=kind, version=version, title=kind.label, body="Body"
+        )
+        document.publish()
     return document
 
 

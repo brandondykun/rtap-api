@@ -5,9 +5,9 @@ from rest_framework import status
 
 from accounts.models import TermsAcceptance
 from core.exceptions import ApiError
+from core.models import LEGAL_CACHE_KEY as CACHE_KEY
 from core.models import LegalDocument
 
-CACHE_KEY = "legal:current"
 CACHE_SECONDS = 60
 NOTHING_PUBLISHED = "none"  # cached in place of None, which the cache can't tell from a miss
 
@@ -21,6 +21,9 @@ ALLOWED_WHILE_BEHIND: set[tuple[str, str | None]] = {
     ("me-delete", None),
     ("auth-refresh", None),
     ("auth-restore", None),
+    # Stopping sharing is a privacy action: a position must be removable whatever the Terms.
+    ("live-position", "DELETE"),
+    ("live-position-clear", "DELETE"),
 }
 
 

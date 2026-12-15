@@ -1,10 +1,11 @@
 from datetime import date
 
 import pytest
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 
-from core.models import LegalDocument
+from core.models import LEGAL_CACHE_KEY, LegalDocument
 
 TERMS = LegalDocument.Kind.TERMS
 PRIVACY = LegalDocument.Kind.PRIVACY
@@ -77,6 +78,28 @@ def test_draft_is_editable_and_deletable(db):
     assert LegalDocument.objects.get(pk=doc.pk).body == "Edited"
     doc.delete()
     assert not LegalDocument.objects.filter(pk=doc.pk).exists()
+
+
+def test_saving_clears_the_current_pair_cache_only_once_committed(
+    db, django_capture_on_commit_callbacks
+):
+    cache.set(LEGAL_CACHE_KEY, "cached")
+    doc = draft()
+    with django_capture_on_commit_callbacks(execute=True):
+        doc.publish()
+        assert cache.get(LEGAL_CACHE_KEY) == "cached"  # a reader before the commit can't refill it
+    assert cache.get(LEGAL_CACHE_KEY) is None
+
+
+def test_deleting_clears_the_current_pair_cache_only_once_committed(
+    db, django_capture_on_commit_callbacks
+):
+    doc = draft()
+    cache.set(LEGAL_CACHE_KEY, "cached")
+    with django_capture_on_commit_callbacks(execute=True):
+        doc.delete()
+        assert cache.get(LEGAL_CACHE_KEY) == "cached"
+    assert cache.get(LEGAL_CACHE_KEY) is None
 
 
 def test_publishing_saves_without_tripping_immutability(db):
