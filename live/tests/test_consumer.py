@@ -1,7 +1,7 @@
 import asyncio
 import threading
 import uuid
-from datetime import UTC, timedelta
+from datetime import UTC, date, timedelta
 
 import pytest
 from channels.db import database_sync_to_async
@@ -11,6 +11,9 @@ from django.utils import timezone
 
 from accounts.models import Session
 from accounts.sessions import revoke, start_session
+from accounts.terms import needs_terms
+from accounts.tests.helpers import publish
+from core.models import LegalDocument
 from live import access, consumers
 from live import store as store_module
 from live.store import Position
@@ -116,6 +119,31 @@ async def test_deleted_or_missing_mission_4003(mission, alice):
     for mission_id in [mission.id, uuid.uuid4(), "not-a-uuid"]:
         phone = await open_phone(mission_id, await token(alice))
         assert await phone.closed() == (4003, "not_a_member")
+
+
+@database_sync_to_async
+def fall_behind(user):
+    """Publish a newer pair, so the user hasn't agreed to the current one. Both kinds, because
+    these transactional tests flush the seeded documents away."""
+    publish(LegalDocument.Kind.TERMS, date(2099, 1, 1))
+    publish(LegalDocument.Kind.PRIVACY, date(2099, 1, 1))
+    assert needs_terms(user)
+
+
+async def test_a_behind_account_is_closed_with_terms_needed(mission, alice):
+    await fall_behind(alice)
+    phone = await open_phone(mission.id, await token(alice))
+    assert await phone.closed() == (4009, "terms_needed")
+
+
+async def test_publishing_a_new_version_closes_an_open_connection_on_recheck(
+    monkeypatch, mission, alice
+):
+    monkeypatch.setattr(consumers, "RECHECK_S", 0.05)
+    phone = await joined(mission, await token(alice))
+    await phone.nothing()
+    await fall_behind(alice)
+    assert await phone.closed() == (4009, "terms_needed")
 
 
 @pytest.fixture

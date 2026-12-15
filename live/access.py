@@ -11,6 +11,7 @@ from django.utils.dateparse import parse_datetime
 
 from accounts.models import Session, User
 from accounts.sessions import user_can_use_sessions
+from accounts.terms import needs_terms
 from accounts.tokens import decode
 from core.exceptions import ApiError
 from missions.access import active_membership
@@ -19,7 +20,13 @@ from missions.sharing import note_activity
 from subscriptions.entitlements import can_share_live
 
 from . import hooks
-from .protocol import MISSION_NOT_RUNNING, NOT_A_MEMBER, SESSION_REVOKED, TOKEN_INVALID
+from .protocol import (
+    MISSION_NOT_RUNNING,
+    NOT_A_MEMBER,
+    SESSION_REVOKED,
+    TERMS_NEEDED,
+    TOKEN_INVALID,
+)
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,8 @@ def recheck(session_id, user_id, mission_id) -> Allowed | Refused:
 
 def _may_share(user, mission_id) -> Allowed | Refused:
     """A missing or deleted mission counts as one the user isn't a member of."""
+    if needs_terms(user):
+        return Refused(TERMS_NEEDED)
     try:
         mission = Mission.objects.filter(pk=mission_id, deleted_at__isnull=True).first()
     except (ValueError, ValidationError):

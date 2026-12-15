@@ -43,6 +43,8 @@ LIVE_UNAVAILABLE = "live_unavailable"
 AUTH_TIMEOUT = "auth_timeout"
 BAD_MESSAGE = "bad_message"
 INTERNAL_ERROR = "internal_error"
+# The account hasn't agreed to the current Terms and Privacy Policy.
+TERMS_NEEDED = "terms_needed"
 # Not a close reason: a message (and the HTTPS endpoint's 409 code).
 LOCATION_STOPPED = "location_stopped"
 
@@ -57,6 +59,7 @@ CLOSE_CODES = {
     BAD_MESSAGE: 4007,
     # The server failed handling a message (database or Redis error); the app may reconnect.
     MISSION_NOT_RUNNING: 4008,
+    TERMS_NEEDED: 4009,
     INTERNAL_ERROR: 1011,
 }
 
