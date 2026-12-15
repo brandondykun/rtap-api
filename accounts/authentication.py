@@ -8,6 +8,7 @@ from core.exceptions import ApiError
 
 from .models import Session
 from .sessions import user_can_use_sessions
+from .terms import allowed_while_behind, needs_terms, terms_needed_error
 from .tokens import decode, session_revoked, token_invalid
 
 
@@ -43,9 +44,20 @@ class BearerAuthentication(BaseAuthentication):
             raise _failed(token_invalid()) from None
         if not session.is_live or not user_can_use_sessions(session.user):
             raise _failed(session_revoked())
+        self._check_terms(request, session.user)
 
         request.session_obj = session
         return session.user, claims
+
+    @staticmethod
+    def _check_terms(request, user):
+        # A plain ApiError (not AuthenticationFailed), so it stays a 403. With no resolved
+        # route (e.g. a request built by hand) there's nothing to judge, so nothing is refused.
+        match = request.resolver_match
+        if match is None or allowed_while_behind(match.url_name, request.method):
+            return
+        if needs_terms(user):
+            raise terms_needed_error()
 
     def authenticate_header(self, request):
         return self.keyword

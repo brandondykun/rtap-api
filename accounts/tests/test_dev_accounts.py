@@ -29,11 +29,7 @@ def test_save_then_load_puts_accounts_back_as_they_were(tmp_path, user):
     user.save()
     subscribe(user)
     session = Session.objects.create(user=user, device_label="iPhone", generation=3)
-    TermsAcceptance.objects.create(
-        user=user,
-        terms=LegalDocument.objects.current("terms"),
-        privacy=LegalDocument.objects.current("privacy"),
-    )
+    # The user fixture has agreed to the current Terms and Privacy Policy.
     before = {u.pk: (u.email, u.public_id, u.email_confirmed_at) for u in User.objects.all()}
 
     call_command("dev_accounts", "save", "--file", str(file))
@@ -59,7 +55,7 @@ def test_load_relinks_terms_by_version_when_the_documents_have_new_ids(tmp_path,
     file = tmp_path / "accounts.json"
     terms = LegalDocument.objects.current("terms")
     privacy = LegalDocument.objects.current("privacy")
-    TermsAcceptance.objects.create(user=user, terms=terms, privacy=privacy)
+    assert TermsAcceptance.objects.filter(user=user, terms=terms, privacy=privacy).exists()
     call_command("dev_accounts", "save", "--file", str(file))
     wipe()
     # A fresh database seeds the same versions under new ids.

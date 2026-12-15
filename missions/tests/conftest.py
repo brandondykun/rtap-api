@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.sessions import start_session
+from accounts.tests.helpers import agree_to_current
 from missions.models import Mission, MissionMember
 from subscriptions import entitlements
 from subscriptions.tests.helpers import subscribe
@@ -22,6 +23,7 @@ def make_user(email, confirmed=True, subscribed=True, callsign=None):
         email_confirmed_at=timezone.now() if confirmed else None,
         preferred_callsign=email.split("@")[0].upper() if callsign is None else callsign,
     )
+    agree_to_current(user)
     if subscribed:
         # Subscribed since the epoch: edits stamped at any past time count as made while subscribed.
         subscribe(user, starts_at=datetime.fromtimestamp(0, tz=UTC), minutes=60 * 24 * 365 * 200)

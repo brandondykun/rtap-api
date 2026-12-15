@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from accounts.models import TermsAcceptance, User
 from accounts.terms import needs_terms, record_agreement
+from accounts.tests.helpers import publish
 from conftest import PASSWORD
 from core.models import LegalDocument
 
@@ -108,20 +109,8 @@ def test_admin_user_page_shows_acceptances(api_client, db, settings):
     assert not inline.has_add_permission and not inline.has_change_permission
 
 
-def publish(kind, version):
-    document = LegalDocument.objects.create(
-        kind=kind, version=version, title=kind.label, body="Body"
-    )
-    document.publish()
-    return document
-
-
-@pytest.fixture
-def published_pair(db):
-    return publish(TERMS, date(2026, 12, 1)), publish(PRIVACY, date(2026, 12, 1))
-
-
 def test_no_published_documents_needs_nothing(user):
+    TermsAcceptance.objects.all().delete()  # the user fixture agreed to the seeded pair
     LegalDocument.objects.all().delete()
     assert needs_terms(user) is False
 
@@ -160,8 +149,7 @@ def test_agree_records_the_current_pair(auth_client, user, published_pair):
     resp = agree(auth_client, terms, privacy)
     assert resp.status_code == 200
     assert resp.json()["needs_terms"] is False
-    acceptance = user.terms_acceptances.get()
-    assert (acceptance.terms, acceptance.privacy) == (terms, privacy)
+    assert user.terms_acceptances.filter(terms=terms, privacy=privacy).count() == 1
 
 
 def test_agree_refuses_a_version_that_is_no_longer_current(auth_client, user, published_pair):
@@ -171,10 +159,11 @@ def test_agree_refuses_a_version_that_is_no_longer_current(auth_client, user, pu
     assert resp.status_code == 409
     assert resp.json()["code"] == "terms_changed"
     assert resp.json()["data"] == {"terms": "2027-01-01", "privacy": "2026-12-01"}
-    assert not user.terms_acceptances.exists()
+    assert not user.terms_acceptances.filter(terms=terms).exists()
 
 
 def test_agree_with_nothing_published_is_503(auth_client, db):
+    TermsAcceptance.objects.all().delete()  # the user fixture agreed to the seeded pair
     LegalDocument.objects.all().delete()
     body = {"terms": "2026-12-01", "privacy": "2026-12-01"}
     resp = auth_client.post(reverse("me-agree-terms"), body, format="json")
@@ -185,7 +174,8 @@ def test_agree_with_nothing_published_is_503(auth_client, db):
 def test_agree_twice_keeps_one_row(auth_client, user, published_pair):
     assert agree(auth_client, *published_pair).status_code == 200
     assert agree(auth_client, *published_pair).status_code == 200
-    assert user.terms_acceptances.count() == 1
+    terms, privacy = published_pair
+    assert user.terms_acceptances.filter(terms=terms, privacy=privacy).count() == 1
 
 
 def test_agree_needs_both_versions(auth_client, published_pair):
