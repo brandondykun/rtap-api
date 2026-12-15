@@ -137,7 +137,8 @@ def test_agreeing_to_the_current_pair_clears_it(user, published_pair):
 
 def test_a_new_privacy_version_brings_it_back(user, published_pair):
     record_agreement(user, *published_pair)
-    publish(PRIVACY, date(2027, 1, 1))  # also proves the cache was cleared on publish
+    assert needs_terms(user) is False  # fills the cache with the current pair
+    publish(PRIVACY, date(2027, 1, 1))  # must clear that cache
     assert needs_terms(user) is True
 
 
