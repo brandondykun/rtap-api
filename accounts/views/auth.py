@@ -23,7 +23,7 @@ from accounts.serializers import (
     UserSerializer,
     auth_response,
 )
-from accounts.terms import current_versions, record_agreement
+from accounts.terms import current_versions, record_agreement, terms_unavailable
 from core.exceptions import ApiError
 from core.schema import error_responses
 from core.throttling import SiteScopedRateThrottle
@@ -85,11 +85,7 @@ class RegisterView(OpenView):
 
         versions = current_versions()
         if versions is None:
-            raise ApiError(
-                "terms_unavailable",
-                "The Terms and Privacy Policy aren't available right now. Try again later.",
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+            raise terms_unavailable()
 
         try:
             with transaction.atomic():

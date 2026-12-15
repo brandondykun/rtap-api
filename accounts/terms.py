@@ -1,8 +1,10 @@
 """Which Terms and Privacy Policy versions are current, and whether a user has agreed to them."""
 
 from django.core.cache import cache
+from rest_framework import status
 
 from accounts.models import TermsAcceptance
+from core.exceptions import ApiError
 from core.models import LegalDocument
 
 CACHE_KEY = "legal:current"
@@ -34,3 +36,11 @@ def needs_terms(user) -> bool:
 
 def record_agreement(user, terms: LegalDocument, privacy: LegalDocument) -> TermsAcceptance:
     return TermsAcceptance.objects.create(user=user, terms=terms, privacy=privacy)
+
+
+def terms_unavailable() -> ApiError:
+    return ApiError(
+        "terms_unavailable",
+        "The Terms and Privacy Policy aren't available right now. Try again later.",
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+    )

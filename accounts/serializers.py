@@ -143,6 +143,13 @@ class RegisterSerializer(serializers.Serializer):
         return value
 
 
+class AgreeTermsSerializer(serializers.Serializer):
+    terms = serializers.DateField(help_text="The Terms version the person was shown (YYYY-MM-DD).")
+    privacy = serializers.DateField(
+        help_text="The Privacy Policy version the person was shown (YYYY-MM-DD)."
+    )
+
+
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
