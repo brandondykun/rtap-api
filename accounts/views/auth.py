@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 
 from accounts import codes, emails, keys, sessions
 from accounts.auth import check_credentials, pending_deletion_error
-from accounts.models import Session, TermsAcceptance, User
+from accounts.models import Session, User
 from accounts.serializers import (
     AuthResponseSerializer,
     ChangeEmailSerializer,
@@ -23,8 +23,8 @@ from accounts.serializers import (
     UserSerializer,
     auth_response,
 )
+from accounts.terms import current_versions, record_agreement
 from core.exceptions import ApiError
-from core.models import LegalDocument
 from core.schema import error_responses
 from core.throttling import SiteScopedRateThrottle
 
@@ -83,9 +83,8 @@ class RegisterView(OpenView):
         except DjangoValidationError as error:
             raise serializers.ValidationError({"password": error.messages}) from None
 
-        terms = LegalDocument.objects.current(LegalDocument.Kind.TERMS)
-        privacy = LegalDocument.objects.current(LegalDocument.Kind.PRIVACY)
-        if terms is None or privacy is None:
+        versions = current_versions()
+        if versions is None:
             raise ApiError(
                 "terms_unavailable",
                 "The Terms and Privacy Policy aren't available right now. Try again later.",
@@ -99,7 +98,7 @@ class RegisterView(OpenView):
                     data["password"],
                     preferred_callsign=data.get("preferred_callsign", ""),
                 )
-                TermsAcceptance.objects.create(user=user, terms=terms, privacy=privacy)
+                record_agreement(user, *versions)
         except IntegrityError:
             raise ApiError(
                 "email_taken", "An account with this email already exists.", 400

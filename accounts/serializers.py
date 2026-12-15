@@ -9,10 +9,14 @@ from subscriptions.serializers import OpPassSerializer, SubscriptionSerializer
 
 from .identity import normalize_callsign
 from .models import User
+from .terms import needs_terms
 
 
 class UserSerializer(serializers.ModelSerializer):
     email_confirmed = serializers.BooleanField(read_only=True)
+    needs_terms = serializers.SerializerMethodField(
+        help_text="True when the user hasn't agreed to the current Terms and Privacy Policy."
+    )
     subscription = serializers.SerializerMethodField()
     live_locations = serializers.SerializerMethodField(
         help_text="Whether live locations are switched on for this server."
@@ -43,6 +47,7 @@ class UserSerializer(serializers.ModelSerializer):
             "id",
             "email",
             "email_confirmed",
+            "needs_terms",
             "public_id",
             "preferred_callsign",
             "first_name",
@@ -56,6 +61,10 @@ class UserSerializer(serializers.ModelSerializer):
             "max_hosted_missions",
         ]
         read_only_fields = ["id", "email", "public_id", "date_joined"]
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_needs_terms(self, obj):
+        return needs_terms(obj)
 
     @extend_schema_field(serializers.BooleanField())
     def get_live_locations(self, obj):

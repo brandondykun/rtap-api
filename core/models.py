@@ -232,6 +232,7 @@ class LegalDocument(models.Model):
                     code="published_immutable",
                 )
         super().save(*args, **kwargs)
+        cache.delete("legal:current")
 
     def delete(self, *args, **kwargs):
         stored = self._stored()
@@ -239,7 +240,9 @@ class LegalDocument(models.Model):
             raise ValidationError(
                 "A published version can't be deleted.", code="published_immutable"
             )
-        return super().delete(*args, **kwargs)
+        result = super().delete(*args, **kwargs)
+        cache.delete("legal:current")
+        return result
 
     @property
     def is_published(self) -> bool:

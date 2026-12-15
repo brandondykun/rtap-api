@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import TermsAcceptance, User
+from accounts.terms import needs_terms, record_agreement
 from conftest import PASSWORD
 from core.models import LegalDocument
 
@@ -105,3 +106,44 @@ def test_admin_user_page_shows_acceptances(api_client, db, settings):
     inline = inlines[TermsAcceptance]
     assert len(inline.formset.forms) == 1
     assert not inline.has_add_permission and not inline.has_change_permission
+
+
+def publish(kind, version):
+    document = LegalDocument.objects.create(
+        kind=kind, version=version, title=kind.label, body="Body"
+    )
+    document.publish()
+    return document
+
+
+@pytest.fixture
+def published_pair(db):
+    return publish(TERMS, date(2026, 12, 1)), publish(PRIVACY, date(2026, 12, 1))
+
+
+def test_no_published_documents_needs_nothing(user):
+    LegalDocument.objects.all().delete()
+    assert needs_terms(user) is False
+
+
+def test_an_account_with_no_agreement_needs_terms(user, published_pair):
+    assert needs_terms(user) is True
+
+
+def test_agreeing_to_the_current_pair_clears_it(user, published_pair):
+    record_agreement(user, *published_pair)
+    assert needs_terms(user) is False
+
+
+def test_a_new_privacy_version_brings_it_back(user, published_pair):
+    record_agreement(user, *published_pair)
+    publish(PRIVACY, date(2027, 1, 1))  # also proves the cache was cleared on publish
+    assert needs_terms(user) is True
+
+
+def test_me_reports_needs_terms(auth_client, published_pair):
+    assert auth_client.get(reverse("me")).json()["needs_terms"] is True
+
+
+def test_sign_up_records_the_pair_and_needs_nothing(api_client, published_pair):
+    assert register(api_client).json()["user"]["needs_terms"] is False
