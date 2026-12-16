@@ -120,6 +120,16 @@ services:
       # Change this to a less obvious path (keep the trailing slash).
       - key: DJANGO_ADMIN_PATH
         value: admin/
+      # Error reporting (Sentry): the rtap-api project's DSN; empty turns it off. See ../docs/deploy.md.
+      - key: SENTRY_DSN
+        type: SECRET
+        scope: RUN_TIME
+      - key: SENTRY_ENVIRONMENT
+        value: production
+      - key: SENTRY_RELEASE
+        value: ${_self.COMMIT_HASH}
+      - key: SENTRY_TRACES_SAMPLE_RATE
+        value: "0"
   # The websocket server: same image and env as web, served by uvicorn, only /ws routed to it.
   - name: live
     dockerfile_path: Dockerfile
@@ -185,6 +195,16 @@ services:
         value: "false"
       - key: LIVE_LOCATIONS_ENABLED
         value: "false"
+      # Error reporting (Sentry): the rtap-api project's DSN; empty turns it off. See ../docs/deploy.md.
+      - key: SENTRY_DSN
+        type: SECRET
+        scope: RUN_TIME
+      - key: SENTRY_ENVIRONMENT
+        value: production
+      - key: SENTRY_RELEASE
+        value: ${_self.COMMIT_HASH}
+      - key: SENTRY_TRACES_SAMPLE_RATE
+        value: "0"
 jobs:
   - name: migrate
     kind: PRE_DEPLOY
@@ -208,6 +228,16 @@ jobs:
         scope: RUN_TIME
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
+      # Error reporting (Sentry): the rtap-api project's DSN; empty turns it off. See ../docs/deploy.md.
+      - key: SENTRY_DSN
+        type: SECRET
+        scope: RUN_TIME
+      - key: SENTRY_ENVIRONMENT
+        value: production
+      - key: SENTRY_RELEASE
+        value: ${_self.COMMIT_HASH}
+      - key: SENTRY_TRACES_SAMPLE_RATE
+        value: "0"
   # Daily: purge deleted accounts, prune old deleted-row ids and old events, end idle missions,
   # take uncovered missions off the server.
   - name: purge-deleted-accounts
@@ -234,6 +264,16 @@ jobs:
         scope: RUN_TIME
       - key: JWT_ALLOW_DEV_KEY
         value: "false"
+      # Error reporting (Sentry): the rtap-api project's DSN; empty turns it off. See ../docs/deploy.md.
+      - key: SENTRY_DSN
+        type: SECRET
+        scope: RUN_TIME
+      - key: SENTRY_ENVIRONMENT
+        value: production
+      - key: SENTRY_RELEASE
+        value: ${_self.COMMIT_HASH}
+      - key: SENTRY_TRACES_SAMPLE_RATE
+        value: "0"
 databases:
   - name: db
     engine: PG
