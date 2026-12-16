@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://unpkg.com/@powersync/cli-schemas@latest/json-schema/service-config.json
-# PowerSync Cloud service config, shared by staging (Free plan) and production (Pro). Every value that
+# PowerSync Cloud service config, shared by staging (Free plan) and production (Free at launch, Pro once upgraded). Every value that
 # differs comes from the environment's env file (scripts/powersync-cloud.sh loads it); secrets are never
 # committed. Local development uses ../powersync/service.yaml (self-hosted in docker-compose) instead.
 _type: cloud

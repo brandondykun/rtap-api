@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the PowerSync CLI against one PowerSync Cloud instance: staging (Free plan) or production (Pro).
+# Runs the PowerSync CLI against one PowerSync Cloud instance: staging (Free plan) or production (Free at launch, Pro once upgraded).
 #
 #   scripts/powersync-cloud.sh staging validate
 #   scripts/powersync-cloud.sh staging deploy sync-config      # after a sync-config.yaml change
