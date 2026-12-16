@@ -343,6 +343,7 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         "deactivate",
         "reactivate",
         "restore",
+        "schedule_deletion",
         "delete_now",
     )
 
@@ -545,6 +546,11 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
     def has_restore_permission(self, request, object_id=None):
         return self._can(request, object_id, lambda u: u.pending_deletion)
 
+    def has_schedule_deletion_permission(self, request, object_id=None):
+        return self.has_delete_permission(request) and self._can(
+            request, object_id, lambda u: not u.pending_deletion and u.pk != request.user.pk
+        )
+
     def has_delete_now_permission(self, request, object_id=None):
         if not self.has_delete_permission(request):
             return False
@@ -665,6 +671,24 @@ class UserAdmin(BaseAdmin, BaseUserAdmin):
         user = self._target(request, object_id)
         lifecycle.restore(user)
         return self._done(request, user, "Restored from deletion")
+
+    @action(
+        description="Schedule deletion",
+        icon="schedule",
+        variant=ActionVariant.DANGER,
+        permissions=["schedule_deletion"],
+        url_path="schedule-deletion",
+        dialog=_confirm_dialog(
+            "Schedule deletion",
+            "As if they deleted it in the app (e.g. asked by email from this address): end every"
+            " session, email them, and delete the account after 30 days unless they sign in and"
+            " restore it.",
+        ),
+    )
+    def schedule_deletion(self, request, form, object_id):
+        user = self._target(request, object_id)
+        lifecycle.schedule_deletion(user)
+        return self._done(request, user, "Scheduled for deletion")
 
     @action(
         description="Delete now",

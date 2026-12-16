@@ -276,6 +276,29 @@ def test_restore_bulk(admin_client, user):
     assert logged(user, "Restored")
 
 
+def test_schedule_deletion(admin_client, user):
+    # For a deletion asked for by email: the same 30 days, email and sign-out as in the app.
+    start_session(user)
+    mail.outbox.clear()
+    resp = run_detail_action(admin_client, "schedule_deletion", user)
+    assert resp.status_code == 302
+    user.refresh_from_db()
+    assert user.pending_deletion
+    assert user.deletion_due_at is not None
+    assert not live_sessions(user).exists()
+    assert [m.to for m in mail.outbox] == [[user.email]]
+    assert logged(user, "Scheduled for deletion")
+
+
+def test_schedule_deletion_hidden_when_pending_or_self(admin_client, superuser, user):
+    assert url("schedule_deletion", user.pk) in admin_client.get(change_url(user)).content.decode()
+    lifecycle.schedule_deletion(user)
+    body = admin_client.get(change_url(user)).content.decode()
+    assert url("schedule_deletion", user.pk) not in body
+    body = admin_client.get(change_url(superuser)).content.decode()
+    assert url("schedule_deletion", superuser.pk) not in body
+
+
 def test_actions_hidden_when_not_applicable(admin_client, user):
     body = admin_client.get(change_url(user)).content.decode()
     assert url("deactivate", user.pk) in body
