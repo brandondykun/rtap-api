@@ -10,6 +10,8 @@ from pathlib import Path
 import dj_database_url
 from django.urls import reverse_lazy
 
+from core.monitoring import init_sentry, traces_rate
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -457,3 +459,11 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO")},
 }
+
+# Error reporting (Sentry): off unless SENTRY_DSN is set. What is sent, and what never is:
+# core/monitoring.py.
+SENTRY_DSN = os.environ.get("SENTRY_DSN", "")
+SENTRY_ENVIRONMENT = os.environ.get("SENTRY_ENVIRONMENT", "development")
+SENTRY_RELEASE = os.environ.get("SENTRY_RELEASE", "")
+SENTRY_TRACES_SAMPLE_RATE = traces_rate(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0"))
+init_sentry(SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE, SENTRY_TRACES_SAMPLE_RATE)

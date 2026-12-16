@@ -5,7 +5,11 @@ Nothing that identifies a person or says where they are is sent, as in the app
 headers; grids, coordinates, email addresses and tokens in any text are replaced.
 """
 
+import logging
 import re
+
+import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration, ignore_logger_for_events
 
 # Same patterns as the app: zone, latitude band, 100 km square, then up to two digit groups;
 # four or more decimals is ~11 m or finer, a position rather than a duration or version.
@@ -18,6 +22,54 @@ TOKEN = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]*")
 
 # Request headers kept on an event (compared case-insensitively); every other one is dropped.
 KEPT_HEADERS = {"user-agent", "content-type", "content-length", "accept", "host"}
+
+# What the SDK itself collects (sentry-sdk 3.x): no user, cookies, bodies, query values or frame
+# variables; only the kept headers. before_send strips again, in case a default changes.
+DATA_COLLECTION = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {"request": {"mode": "allowlist", "terms": sorted(KEPT_HEADERS)}},
+    "http_bodies": [],
+    "url_query_params": {"mode": "denylist"},
+    "database_query_data": False,
+    "stack_frame_variables": False,
+}
+
+
+def traces_rate(raw: str) -> float:
+    """`SENTRY_TRACES_SAMPLE_RATE` as a rate from 0 to 1; empty or not a number is 0 (off)."""
+    try:
+        rate = float(raw)
+    except ValueError:
+        return 0.0
+    return min(max(rate, 0.0), 1.0)
+
+
+def init_sentry(
+    dsn: str, environment: str, release: str, traces_sample_rate: float, *, transport=None
+) -> bool:
+    """Turns Sentry on when `dsn` is set (otherwise nothing is sent). `transport` is for tests."""
+    if not dsn:
+        return False
+    sentry_sdk.init(
+        dsn=dsn,
+        environment=environment,
+        release=release or None,
+        traces_sample_rate=traces_sample_rate,
+        data_collection=DATA_COLLECTION,
+        max_request_body_size="never",
+        before_send=before_send,
+        before_breadcrumb=before_breadcrumb,
+        # 3.x sends no log line as an event unless told: ERROR and up (logger.exception) become
+        # events, INFO and up breadcrumbs; level=None keeps every line out of Sentry's Logs.
+        integrations=[
+            LoggingIntegration(level=None, event_level=logging.ERROR, breadcrumb_level=logging.INFO)
+        ],
+        transport=transport,
+    )
+    # Bots asking for the server by its IP: noise, not a fault.
+    ignore_logger_for_events("django.security.DisallowedHost")
+    return True
 
 
 def redact(text: str) -> str:
