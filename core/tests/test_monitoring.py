@@ -1,5 +1,6 @@
 """What leaves the server for Sentry: nothing that identifies a person or says where they are."""
 
+import json
 import logging
 
 import pytest
@@ -71,11 +72,7 @@ def test_before_send_redacts_exception_values_log_messages_and_breadcrumbs():
     }
     out = before_send(event, {})
     assert out["exception"]["values"][0]["value"] == "bad lat [coord]"
-    assert out["logentry"] == {
-        "message": "Failed for %s",
-        "params": ["[email]"],
-        "formatted": "Failed for [email]",
-    }
+    assert out["logentry"] == {"message": "Failed for %s", "formatted": "Failed for [email]"}
     assert out["message"] == "at [grid]"
     assert out["breadcrumbs"]["values"][0] == {
         "message": "moved to [coord]",
@@ -168,3 +165,32 @@ def test_a_logged_exception_reports(sentry_events):
 def test_disallowed_host_is_not_reported(sentry_events):
     logging.getLogger("django.security.DisallowedHost").error("Invalid HTTP_HOST header: '1.2.3.4'")
     assert sentry_events == []
+
+
+def test_log_params_of_any_type_never_leave_raw(sentry_events):
+    log = logging.getLogger("live")
+    log.error("bad pos %s %s", 38.8977123, "a@b.co")
+    log.error("at %(lat)s", {"lat": "38.8977123"})
+    first, second = sentry_events[-2:]
+    assert "params" not in first["logentry"]
+    assert first["logentry"]["formatted"] == "bad pos [coord] [email]"
+    assert "params" not in second["logentry"]
+    assert second["logentry"]["formatted"] == "at [coord]"
+
+
+def test_extra_is_scrubbed_and_the_command_line_is_not_sent(sentry_events, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["manage.py", "dev_grant", "viper1@ridgeline.team"])
+    logging.getLogger("accounts").error(
+        "grant failed", extra={"where": {"lat": 38.8977123}, "who": "a@b.co"}
+    )
+    # Everything but stack traces (whose code context is this test's own source).
+    event = {k: v for k, v in sentry_events[-1].items() if k not in ("threads", "exception")}
+    sent = json.dumps(event)
+    for raw in ("viper1@ridgeline.team", "38.8977123", "a@b.co"):
+        assert raw not in sent
+    assert "sys.argv" not in sentry_events[-1].get("extra", {})
+
+
+def test_before_breadcrumb_redacts_nested_data():
+    crumb = {"data": {"where": {"g": "18S UJ 23480 06470", "n": [38.8977123, 2]}}}
+    assert before_breadcrumb(crumb, {}) == {"data": {"where": {"g": "[grid]", "n": ["[coord]", 2]}}}

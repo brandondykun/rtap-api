@@ -9,6 +9,7 @@ import logging
 import re
 
 import sentry_sdk
+from sentry_sdk.integrations.argv import ArgvIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration, ignore_logger_for_events
 
 # Same patterns as the app: zone, latitude band, 100 km square, then up to two digit groups;
@@ -65,6 +66,8 @@ def init_sentry(
         integrations=[
             LoggingIntegration(level=None, event_level=logging.ERROR, breadcrumb_level=logging.INFO)
         ],
+        # The command line (e.g. `dev_grant <email>`) is never attached to an event.
+        disabled_integrations=[ArgvIntegration()],
         transport=transport,
     )
     # Bots asking for the server by its IP: noise, not a fault.
@@ -83,15 +86,26 @@ def redact(text: str) -> str:
     return DECIMAL_COORD.sub("[coord]", text)
 
 
-def _redact_value(value):
-    return redact(value) if isinstance(value, str) else value
+def _scrub(value):
+    """`redact` through any depth of dicts and lists; a number that reads as a position too."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {key: _scrub(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_scrub(item) for item in value]
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        text = str(value)
+        redacted = redact(text)
+        return redacted if redacted != text else value
+    return value
 
 
 def before_breadcrumb(crumb: dict, hint: dict) -> dict:
     if isinstance(crumb.get("message"), str):
         crumb["message"] = redact(crumb["message"])
     if isinstance(crumb.get("data"), dict):
-        crumb["data"] = {key: _redact_value(value) for key, value in crumb["data"].items()}
+        crumb["data"] = _scrub(crumb["data"])
     return crumb
 
 
@@ -118,8 +132,11 @@ def before_send(event: dict, hint: dict) -> dict:
         for key in ("message", "formatted"):
             if isinstance(logentry.get(key), str):
                 logentry[key] = redact(logentry[key])
-        if isinstance(logentry.get("params"), list):
-            logentry["params"] = [_redact_value(p) for p in logentry["params"]]
+        # The params are in `formatted` (redacted); kept apart they could be any type, so they go.
+        logentry.pop("params", None)
+
+    if "extra" in event:
+        event["extra"] = _scrub(event["extra"])
 
     if isinstance(event.get("message"), str):
         event["message"] = redact(event["message"])
