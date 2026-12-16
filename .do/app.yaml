@@ -7,6 +7,11 @@
 # purge-deleted-accounts, runtime only (scope RUN_TIME) so the build never sees it.
 name: rtap-api
 region: nyc
+# The app's address (primary: APP_DOMAIN and APP_URL resolve to it). DNS: the CNAME the console shows
+# when the app is created, added at the domain's DNS provider.
+domains:
+  - domain: api.rtap.app
+    type: PRIMARY
 # The whole app: a deploy that fails (the old version keeps serving) or a domain or certificate
 # that breaks. Each service also has CPU, memory and restart alerts (PowerSync Cloud has its own
 # usage page).

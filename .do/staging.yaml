@@ -1,12 +1,17 @@
 # DigitalOcean App Platform spec for STAGING: what preview builds of the app talk to. Turned on and off
 # with scripts/staging.sh up|down (App Platform's archive: no charge for its components while off; the
 # database cluster keeps running and keeps its data). Deploys from the staging branch.
-# Same as .do/app.yaml (production) except: the name and branch, its own database cluster, Valkey as a
-# container in the app instead of a managed cluster, PowerSync Cloud's Free plan instead of Pro, test
-# grants and live locations on. Keep the two in
+# Same as .do/app.yaml (production) except: the name, branch and domain, its own database cluster,
+# Valkey as a container in the app instead of a managed cluster, test grants and live locations on.
+# (PowerSync Cloud stays on the Free plan; production's is upgraded to Pro when needed.) Keep the two in
 # step. First-time setup and the SECRET envs to set in the console: ../docs/deploy.md.
 name: rtap-api-staging
 region: nyc
+# The app's address (primary: APP_DOMAIN and APP_URL resolve to it). DNS: the CNAME the console shows
+# when the app is created, added at the domain's DNS provider.
+domains:
+  - domain: staging-api.rtap.app
+    type: PRIMARY
 services:
   - name: web
     dockerfile_path: Dockerfile
