@@ -13,8 +13,8 @@ from rest_framework.views import APIView
 from missions.serializers import MissionSharingSerializer
 from missions.sharing import sharing_status
 
-from .serializers import CreateMissionSerializer
-from .services import create_mission, reset_user
+from .serializers import CreateMissionSerializer, PublishLegalSerializer
+from .services import create_mission, publish_next, reset_user
 
 
 class TestSetupView(APIView):
@@ -61,4 +61,8 @@ class ResetView(TestSetupView):
 @extend_schema(exclude=True)
 class LegalView(TestSetupView):
     def post(self, request):
-        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
+        params = PublishLegalSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        versions = publish_next(params.validated_data["kinds"])
+        body = {kind: version.isoformat() for kind, version in versions.items()}
+        return Response(body, status=status.HTTP_201_CREATED)

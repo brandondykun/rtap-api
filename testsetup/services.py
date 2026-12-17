@@ -2,6 +2,7 @@
 
 import time
 import uuid
+from datetime import date, timedelta
 
 from django.db import transaction
 from django.db.models import Q
@@ -9,6 +10,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from accounts.terms import current_versions, needs_terms, record_agreement
+from core.models import LegalDocument
 from live import hooks as live_hooks
 from missions import events
 from missions.field_times import apply_fields
@@ -107,3 +109,19 @@ def reset_user(user: User) -> None:
 
         if needs_terms(user):
             record_agreement(user, *current_versions())
+
+
+def publish_next(kinds: list[str]) -> dict[str, date]:
+    """Publish a copy of each kind's current document with a later version (today, or the day
+    after the current one if that is not earlier), so everyone is behind on it until they agree."""
+    versions = {}
+    with transaction.atomic():
+        for kind in kinds:
+            current = LegalDocument.objects.current(kind)
+            version = max(timezone.localdate(), current.version + timedelta(days=1))
+            document = LegalDocument.objects.create(
+                kind=kind, version=version, title=current.title, body=current.body
+            )
+            document.publish()
+            versions[kind] = version
+    return versions
