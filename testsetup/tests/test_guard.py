@@ -39,6 +39,14 @@ def test_off_is_404_even_unauthenticated(name):
     assert APIClient().post(reverse(name), {}, format="json").status_code == 404
 
 
+@override_settings(TEST_SETUP_ENABLED=False, TEST_SETUP_ACCOUNTS=frozenset({"t@x.dev"}))
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", NAMES)
+def test_off_is_404_even_with_a_bad_token(name):
+    client = APIClient(HTTP_AUTHORIZATION="Bearer garbage")
+    assert client.post(reverse(name), {}, format="json").status_code == 404
+
+
 @pytest.mark.django_db
 @override_settings(TEST_SETUP_ENABLED=True, TEST_SETUP_ACCOUNTS=frozenset({"t@x.dev"}))
 @pytest.mark.parametrize("name", NAMES)
@@ -52,7 +60,7 @@ def test_account_not_listed_is_404(name):
 def test_listed_account_matches_case_insensitively():
     user = make_user("T@X.dev")
     resp = client_for(user).post(reverse("test-setup-reset"), {}, format="json")
-    assert resp.status_code != 404
+    assert resp.status_code == 501
 
 
 @pytest.mark.django_db

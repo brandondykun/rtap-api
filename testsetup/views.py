@@ -14,11 +14,16 @@ from rest_framework.views import APIView
 class TestSetupView(APIView):
     """Base for every test-setup endpoint: off or not listed means it does not exist."""
 
+    __test__ = False  # not a test class, whatever its name
     permission_classes = [IsAuthenticated]
 
-    def check_permissions(self, request):
+    def initial(self, request, *args, **kwargs):
+        # Before authentication, so off answers 404 even to a bad or stale token.
         if not settings.TEST_SETUP_ENABLED:
             raise Http404
+        super().initial(request, *args, **kwargs)
+
+    def check_permissions(self, request):
         super().check_permissions(request)
         if request.user.email.lower() not in settings.TEST_SETUP_ACCOUNTS:
             raise Http404
