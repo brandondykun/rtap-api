@@ -4,13 +4,23 @@ import time
 import uuid
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models import User
+from accounts.terms import current_versions, needs_terms, record_agreement
+from live import hooks as live_hooks
 from missions import events
 from missions.field_times import apply_fields
-from missions.models import Mission, MissionMember
-from missions.sharing import host_cover_changed, start_mission
+from missions.lifecycle import delete_mission
+from missions.models import (
+    Mission,
+    MissionDeparture,
+    MissionInvite,
+    MissionJoinRequest,
+    MissionMember,
+)
+from missions.sharing import host_cover_changed, players_changed, start_mission
 from subscriptions.models import Subscription
 from subscriptions.views import TEST_GRANT_LENGTH
 
@@ -64,3 +74,36 @@ def create_mission(owner: User, name: str, *, start: bool) -> Mission:
             ensure_test_plan(owner)
             mission = start_mission(owner, mission.pk)
     return mission
+
+
+def reset_user(user: User) -> None:
+    """Put `user` back to a clean state for the next test run. Idempotent.
+
+    Their missions go completely (the owner's delete, then any soft-deleted remains, so no
+    30-day departing rows are left; the mission's deleted-row entry tells devices to drop it).
+    They leave everyone else's missions without a departure (live position cleared, seats
+    recounted), and their invites (sent or received), join requests, test plans and test Op
+    Passes go. Store purchases and admin grants stay. Last, they agree to the current Terms and
+    Privacy Policy, so a test that published a new version can't leave the next one behind.
+    """
+    with transaction.atomic():
+        for mission in Mission.objects.filter(owner=user):
+            if mission.deleted_at is None:
+                delete_mission(mission, actor=user)
+            Mission.objects.filter(pk=mission.pk).delete()
+
+        memberships = MissionMember.objects.filter(user=user).exclude(mission__owner=user)
+        for membership in memberships:
+            if membership.state == MissionMember.State.ACTIVE:
+                live_hooks.member_left(membership.mission_id, user.public_id)
+            membership.delete()
+            players_changed(membership.mission_id)
+
+        MissionDeparture.objects.filter(user=user).delete()
+        MissionInvite.objects.filter(Q(invited_user=user) | Q(invited_by=user)).delete()
+        MissionJoinRequest.objects.filter(user=user).delete()
+        # Deleted one by one (queryset delete sends post_delete), so cover is recomputed.
+        Subscription.objects.filter(user=user, source=Subscription.Source.DEV).delete()
+
+        if needs_terms(user):
+            record_agreement(user, *current_versions())

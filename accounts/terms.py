@@ -24,6 +24,10 @@ ALLOWED_WHILE_BEHIND: set[tuple[str, str | None]] = {
     # Stopping sharing is a privacy action: a position must be removable whatever the Terms.
     ("live-position", "DELETE"),
     ("live-position-clear", "DELETE"),
+    # Staging-only test setup (testsetup/): a test may publish a new version, then reset, which
+    # agrees to it. 404 everywhere else.
+    ("test-setup-reset", None),
+    ("test-setup-legal", None),
 }
 
 

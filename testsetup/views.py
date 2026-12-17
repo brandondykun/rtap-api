@@ -14,7 +14,7 @@ from missions.serializers import MissionSharingSerializer
 from missions.sharing import sharing_status
 
 from .serializers import CreateMissionSerializer
-from .services import create_mission
+from .services import create_mission, reset_user
 
 
 class TestSetupView(APIView):
@@ -54,7 +54,8 @@ class MissionsView(TestSetupView):
 @extend_schema(exclude=True)
 class ResetView(TestSetupView):
     def post(self, request):
-        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
+        reset_user(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @extend_schema(exclude=True)

@@ -60,7 +60,7 @@ def test_account_not_listed_is_404(name):
 def test_listed_account_matches_case_insensitively():
     user = make_user("T@X.dev")
     resp = client_for(user).post(reverse("test-setup-reset"), {}, format="json")
-    assert resp.status_code == 501
+    assert resp.status_code == 204
 
 
 @pytest.mark.django_db
