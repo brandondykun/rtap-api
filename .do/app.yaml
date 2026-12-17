@@ -18,6 +18,13 @@ domains:
 alerts:
   - rule: DEPLOYMENT_FAILED
   - rule: DOMAIN_FAILED
+# Shared by every component. The admin's path is a secret set in the DigitalOcean console (a hidden
+# path with a trailing slash, different for staging and production): the repo never holds it, and a
+# server refuses to start at admin/ (config/security.py).
+envs:
+  - key: DJANGO_ADMIN_PATH
+    type: SECRET
+    scope: RUN_AND_BUILD_TIME
 services:
   - name: web
     dockerfile_path: Dockerfile
@@ -122,9 +129,6 @@ services:
         value: RTAP <no-reply@mail.rtap.app>
       # CACHE_URL is unset on purpose: throttling uses the database cache table (createcachetable),
       # which works across several web instances. Redis here is only for live locations.
-      # Change this to a less obvious path (keep the trailing slash).
-      - key: DJANGO_ADMIN_PATH
-        value: admin/
       # Error reporting (Sentry): the rtap-api project's DSN; empty turns it off. See ../docs/deploy.md.
       - key: SENTRY_DSN
         type: SECRET

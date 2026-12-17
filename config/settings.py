@@ -10,6 +10,7 @@ from pathlib import Path
 import dj_database_url
 from django.urls import reverse_lazy
 
+from config.security import check_admin_path
 from core.monitoring import init_sentry, traces_rate
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -262,7 +263,8 @@ REST_FRAMEWORK = {
     "NUM_PROXIES": int(os.environ.get("DRF_NUM_PROXIES", "0")),
 }
 
-# Admin (django-unfold). The path is configurable so production can use a less obvious one.
+# Admin (django-unfold). Staging and production keep it at a hidden path, a DigitalOcean secret;
+# a server refuses to start at admin/ (checked once SENTRY_ENVIRONMENT is read, below).
 DJANGO_ADMIN_PATH = os.environ.get("DJANGO_ADMIN_PATH", "admin/")
 
 UNFOLD = {
@@ -467,3 +469,4 @@ SENTRY_ENVIRONMENT = os.environ.get("SENTRY_ENVIRONMENT", "development")
 SENTRY_RELEASE = os.environ.get("SENTRY_RELEASE", "")
 SENTRY_TRACES_SAMPLE_RATE = traces_rate(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0"))
 init_sentry(SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE, SENTRY_TRACES_SAMPLE_RATE)
+check_admin_path(DJANGO_ADMIN_PATH, SENTRY_ENVIRONMENT)
