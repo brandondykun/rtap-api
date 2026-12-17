@@ -71,6 +71,12 @@ services:
       # Staging: the dev menu's test subscriptions, Op Passes and lapses, and RevenueCat Test Store purchases.
       - key: SUBSCRIPTION_TEST_GRANTS
         value: "true"
+      # Staging only: the Maestro test-setup endpoints, for the emails in TEST_SETUP_ACCOUNTS (set in the console).
+      - key: TEST_SETUP_ENABLED
+        value: "true"
+      - key: TEST_SETUP_ACCOUNTS
+        type: SECRET
+        scope: RUN_TIME
       # RevenueCat: the webhook's Authorization header value, and a secret API key (sk_...).
       - key: REVENUECAT_WEBHOOK_AUTH
         type: SECRET

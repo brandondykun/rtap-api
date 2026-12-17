@@ -91,6 +91,9 @@ services:
         value: "false"
       - key: SUBSCRIPTION_TEST_GRANTS
         value: "false"
+      # The Maestro test-setup endpoints: never on in production (the server refuses to start).
+      - key: TEST_SETUP_ENABLED
+        value: "false"
       # RevenueCat: the webhook's Authorization header value, and a secret API key (sk_...).
       - key: REVENUECAT_WEBHOOK_AUTH
         type: SECRET
