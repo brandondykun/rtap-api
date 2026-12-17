@@ -11,6 +11,7 @@ import dj_database_url
 from django.urls import reverse_lazy
 
 from config.security import check_admin_path
+from config.test_setup import parse_accounts, validate
 from core.monitoring import init_sentry, traces_rate
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -55,6 +56,7 @@ INSTALLED_APPS = [
     "missions",
     "subscriptions",
     "live",
+    "testsetup",
 ]
 
 MIDDLEWARE = [
@@ -470,3 +472,8 @@ SENTRY_RELEASE = os.environ.get("SENTRY_RELEASE", "")
 SENTRY_TRACES_SAMPLE_RATE = traces_rate(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0"))
 init_sentry(SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE, SENTRY_TRACES_SAMPLE_RATE)
 check_admin_path(DJANGO_ADMIN_PATH, SENTRY_ENVIRONMENT)
+
+# Staging only: see docs/superpowers/specs/2026-12-17-staging-test-setup-design.md
+TEST_SETUP_ENABLED = env_bool("TEST_SETUP_ENABLED", False)
+TEST_SETUP_ACCOUNTS = parse_accounts(os.environ.get("TEST_SETUP_ACCOUNTS", ""))
+validate(TEST_SETUP_ENABLED, TEST_SETUP_ACCOUNTS, SENTRY_ENVIRONMENT)

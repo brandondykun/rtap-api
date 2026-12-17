@@ -1,0 +1,42 @@
+"""Staging-only test-setup endpoints (404 unless TEST_SETUP_ENABLED and the caller is listed).
+
+Design: docs/superpowers/specs/2026-12-17-staging-test-setup-design.md"""
+
+from django.conf import settings
+from django.http import Http404
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+
+class TestSetupView(APIView):
+    """Base for every test-setup endpoint: off or not listed means it does not exist."""
+
+    permission_classes = [IsAuthenticated]
+
+    def check_permissions(self, request):
+        if not settings.TEST_SETUP_ENABLED:
+            raise Http404
+        super().check_permissions(request)
+        if request.user.email.lower() not in settings.TEST_SETUP_ACCOUNTS:
+            raise Http404
+
+
+@extend_schema(exclude=True)
+class MissionsView(TestSetupView):
+    def post(self, request):
+        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
+
+
+@extend_schema(exclude=True)
+class ResetView(TestSetupView):
+    def post(self, request):
+        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
+
+
+@extend_schema(exclude=True)
+class LegalView(TestSetupView):
+    def post(self, request):
+        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
