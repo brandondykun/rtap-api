@@ -10,6 +10,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from missions.serializers import MissionSharingSerializer
+from missions.sharing import sharing_status
+
+from .serializers import CreateMissionSerializer
+from .services import create_mission
+
 
 class TestSetupView(APIView):
     """Base for every test-setup endpoint: off or not listed means it does not exist."""
@@ -32,7 +38,17 @@ class TestSetupView(APIView):
 @extend_schema(exclude=True)
 class MissionsView(TestSetupView):
     def post(self, request):
-        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
+        params = CreateMissionSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        mission = create_mission(
+            request.user, params.validated_data["name"], start=params.validated_data["start"]
+        )
+        body = {
+            "id": str(mission.pk),
+            "join_code": mission.join_code,
+            "sharing": MissionSharingSerializer(sharing_status(mission)).data,
+        }
+        return Response(body, status=status.HTTP_201_CREATED)
 
 
 @extend_schema(exclude=True)
