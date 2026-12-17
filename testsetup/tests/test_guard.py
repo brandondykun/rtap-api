@@ -20,9 +20,10 @@ def test_validate_refuses_empty_list_when_on():
         validate(True, frozenset(), "staging")
 
 
-def test_validate_refuses_production():
-    with pytest.raises(RuntimeError):
-        validate(True, frozenset({"a@b.dev"}), "production")
+@pytest.mark.parametrize("environment", ["production", "development", ""])
+def test_validate_refuses_anywhere_but_staging(environment):
+    with pytest.raises(RuntimeError, match="staging"):
+        validate(True, frozenset({"a@b.dev"}), environment)
 
 
 def test_validate_allows_on_in_staging_with_accounts():
@@ -67,3 +68,13 @@ def test_listed_account_matches_case_insensitively():
 def test_endpoints_hidden_from_schema():
     body = APIClient().get(reverse("schema")).content.decode()
     assert "test-setup" not in body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("path", ["reset/", "reset", "missions/", "legal/"])
+def test_routes_absent_when_off(no_test_setup_routes, path):
+    # Exactly like a path that never existed: no redirect to the slash form, no JSON 404.
+    resp = APIClient().post(f"/api/v1/test-setup/{path}", {}, format="json")
+    unknown = APIClient().post("/api/v1/no-such-thing/", {}, format="json")
+    assert resp.status_code == 404
+    assert resp["Content-Type"] == unknown["Content-Type"]

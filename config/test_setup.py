@@ -11,10 +11,16 @@ def parse_accounts(raw: str) -> frozenset[str]:
 
 
 def validate(enabled: bool, accounts: frozenset[str], environment: str) -> None:
-    """Refuse to start with the endpoints on in production, or on with no account listed."""
+    """Refuse to start with the endpoints on anywhere but staging, or on with no account listed.
+
+    Only staging is allowed (not "anything but production"), so production losing its
+    SENTRY_ENVIRONMENT can't let them on.
+    """
     if not enabled:
         return
-    if environment == "production":
-        raise RuntimeError("TEST_SETUP_ENABLED must never be on in production")
+    if environment != "staging":
+        raise RuntimeError(
+            f"TEST_SETUP_ENABLED is only allowed on staging (this is {environment!r})"
+        )
     if not accounts:
         raise RuntimeError("TEST_SETUP_ENABLED needs at least one email in TEST_SETUP_ACCOUNTS")
