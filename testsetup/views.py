@@ -10,8 +10,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from missions.models import Mission
 from missions.serializers import MissionSharingSerializer
 from missions.sharing import sharing_status
+from subscriptions import entitlements
 
 from .serializers import CreateMissionSerializer, PublishLegalSerializer
 from .services import create_mission, publish_next, reset_user
@@ -37,6 +39,16 @@ class TestSetupView(APIView):
 
 @extend_schema(exclude=True)
 class MissionsView(TestSetupView):
+    def get(self, request):
+        """The caller's own missions on the server (not deleted), by name, with whether each runs:
+        what a flow checks to see which of the device's missions reached the server."""
+        missions = Mission.objects.filter(owner=request.user, deleted_at__isnull=True)
+        body = [
+            {"id": str(m.pk), "name": m.name, "running": entitlements.is_running(m)}
+            for m in missions.order_by("name")
+        ]
+        return Response(body)
+
     def post(self, request):
         params = CreateMissionSerializer(data=request.data)
         params.is_valid(raise_exception=True)

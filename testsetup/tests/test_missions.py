@@ -1,6 +1,7 @@
 import pytest
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from missions.models import Mission, MissionEvent, MissionMember
 from missions.tests.conftest import client_for, make_user
@@ -59,3 +60,34 @@ def test_start_while_another_runs_is_409():
 def test_name_required(body):
     user = make_user("t2@x.dev", subscribed=False)
     assert post(user, body).status_code == 400
+
+
+def get(user):
+    return client_for(user).get(reverse(URL))
+
+
+@pytest.mark.django_db
+@ON
+def test_lists_the_callers_missions_on_the_server():
+    """What a flow checks to see which missions reached the server: the caller's own, not deleted,
+    with whether each runs. Other people's missions aren't listed."""
+    user = make_user("t2@x.dev", subscribed=False)
+    other = make_user("t9@x.dev", subscribed=False)
+    post(user, {"name": "Bravo"})
+    alpha = post(user, {"name": "Alpha", "start": True}).json()["id"]
+    gone = post(user, {"name": "Gone"}).json()["id"]
+    Mission.objects.filter(id=gone).update(deleted_at=timezone.now())
+    client_for(other).post(reverse(URL), {"name": "Not mine"}, format="json")
+
+    resp = get(user)
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {"id": alpha, "name": "Alpha", "running": True},
+        {"id": resp.json()[1]["id"], "name": "Bravo", "running": False},
+    ]
+
+
+@pytest.mark.django_db
+@ON
+def test_lists_nothing_for_a_caller_with_no_missions():
+    assert get(make_user("t2@x.dev", subscribed=False)).json() == []

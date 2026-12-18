@@ -78,3 +78,15 @@ def test_routes_absent_when_off(no_test_setup_routes, path):
     unknown = APIClient().post("/api/v1/no-such-thing/", {}, format="json")
     assert resp.status_code == 404
     assert resp["Content-Type"] == unknown["Content-Type"]
+
+
+@override_settings(TEST_SETUP_ENABLED=False, TEST_SETUP_ACCOUNTS=frozenset({"t@x.dev"}))
+def test_listing_missions_off_is_404():
+    assert APIClient().get(reverse("test-setup-missions")).status_code == 404
+
+
+@pytest.mark.django_db
+@override_settings(TEST_SETUP_ENABLED=True, TEST_SETUP_ACCOUNTS=frozenset({"t@x.dev"}))
+def test_listing_missions_account_not_listed_is_404():
+    other = make_user("other@x.dev")
+    assert client_for(other).get(reverse("test-setup-missions")).status_code == 404
