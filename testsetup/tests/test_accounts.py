@@ -7,6 +7,7 @@ from accounts.models import RetiredPublicId, Session, User
 from accounts.terms import needs_terms
 from missions.models import MissionMember
 from missions.tests.conftest import client_for, make_mission, make_user
+from testsetup.services import publish_next
 
 URL = "test-setup-accounts"
 ON = override_settings(
@@ -123,3 +124,11 @@ def test_fresh_with_callsign(caller):
     body = {"email": "t4@x.dev", "password": PASSWORD, "callsign": "VIPER 4"}
     assert post(caller, body).status_code == 201
     assert User.objects.get(email="t4@x.dev").preferred_callsign == "VIPER 4"
+
+
+@pytest.mark.django_db
+@ON
+def test_works_while_caller_behind(caller):
+    publish_next(["terms"])
+    assert post(caller, {"email": "t4@x.dev", "password": PASSWORD}).status_code == 201
+    assert delete(caller, "t4@x.dev").status_code == 204

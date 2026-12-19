@@ -77,7 +77,18 @@ def test_endpoints_hidden_from_schema():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("path", ["reset/", "reset", "missions/", "legal/"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "reset/",
+        "reset",
+        "missions/",
+        "legal/",
+        "accounts/",
+        "email-code/",
+        "missions/00000000-0000-4000-8000-000000000000/positions/",
+    ],
+)
 def test_routes_absent_when_off(no_test_setup_routes, path):
     # Exactly like a path that never existed: no redirect to the slash form, no JSON 404.
     resp = APIClient().post(f"/api/v1/test-setup/{path}", {}, format="json")

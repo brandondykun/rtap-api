@@ -28,6 +28,7 @@ ALLOWED_WHILE_BEHIND: set[tuple[str, str | None]] = {
     # agrees to it. 404 everywhere else.
     ("test-setup-reset", None),
     ("test-setup-legal", None),
+    ("test-setup-accounts", None),
     ("test-setup-email-code", None),
     ("test-setup-positions", "GET"),
 }
