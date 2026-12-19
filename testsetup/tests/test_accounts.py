@@ -11,7 +11,8 @@ from testsetup.services import publish_next
 
 URL = "test-setup-accounts"
 ON = override_settings(
-    TEST_SETUP_ENABLED=True, TEST_SETUP_ACCOUNTS=frozenset({"t1@x.dev", "t2@x.dev", "t4@x.dev"}),
+    TEST_SETUP_ENABLED=True,
+    TEST_SETUP_ACCOUNTS=frozenset({"t1@x.dev", "t2@x.dev", "t4@x.dev"}),
     TEST_SETUP_THROWAWAY=frozenset({"t4@x.dev"}),
 )
 PASSWORD = "Pw-12345678!"
