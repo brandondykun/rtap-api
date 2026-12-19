@@ -146,6 +146,34 @@ async def test_publishing_a_new_version_closes_an_open_connection_on_recheck(
     assert await phone.closed() == (4009, "terms_needed")
 
 
+async def test_falling_behind_takes_the_position_down_at_once(clock, store, mission, alice, bob):
+    """Someone who hasn't agreed to the new version can't reach the app to stop sharing, so
+    their last position goes as their connection closes, not 24 hours later."""
+    watcher = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(bob))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(bob.public_id)
+    await fall_behind(bob)
+    await phone.send(fix(T + 1000))
+    assert await phone.closed() == (4009, "terms_needed")
+    assert await watcher.receive() == {"type": "gone", "publicId": bob.public_id}
+    assert store.snapshot(str(mission.id), T) == []
+
+
+async def test_the_app_hanging_up_while_behind_takes_the_position_down(
+    clock, store, mission, alice, bob
+):
+    """The app learns it's behind from the API first and closes the socket itself."""
+    watcher = await joined(mission, await token(alice))
+    phone = await joined(mission, await token(bob))
+    await phone.send(fix(T))
+    assert await watcher.receive() == shown(bob.public_id)
+    await fall_behind(bob)
+    await phone.disconnect()
+    assert await watcher.receive() == {"type": "gone", "publicId": bob.public_id}
+    assert store.snapshot(str(mission.id), T) == []
+
+
 @pytest.fixture
 def dave(db):
     return make_user("dave@example.com", subscribed=False)

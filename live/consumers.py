@@ -14,7 +14,8 @@ The app's messages and the close codes are in ``live.protocol``. A connection go
 
    - Stopped (deleted; a second phone updated within 60 s takes the marker, else ``gone``): an
      explicit ``stop`` message (the connection stays open), and every close that ends the phone's
-     access (``ACCESS_ENDED``): a re-check or a position's check refusing, and a ``live.close``
+     access (``ACCESS_ENDED``): a re-check or a position's check refusing (``terms_needed``
+     included), and a ``live.close``
      from the lifecycle hooks (member left, mission ended, session revoked), which also clear the
      store themselves.
    - Released (``LiveStore.release``): the app disconnecting or the connection dropping
@@ -55,6 +56,8 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
+from accounts.terms import needs_terms
+
 from . import access, protocol
 from .store import LiveUnavailable, Position, RateLimited, Shown, get_store
 
@@ -70,6 +73,8 @@ ACCESS_ENDED = frozenset(
         protocol.NOT_A_MEMBER,
         protocol.SUBSCRIPTION_REQUIRED,
         protocol.MISSION_NOT_RUNNING,
+        # Behind on the Terms: the gate covers the app, so the person can't stop sharing there.
+        protocol.TERMS_NEEDED,
     }
 )
 
@@ -293,8 +298,11 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             return
         self.left = True
         grant = self.grant
-        leave = self.store.stop if self.ending else self.store.release
         try:
+            # Behind on the Terms, however the connection ended: the gate covers the app, so the
+            # person can't stop sharing there, and the position goes rather than stay 24 hours.
+            ending = self.ending or await self._behind(grant.user)
+            leave = self.store.stop if ending else self.store.release
             now = now_ms()
             change = await _store_call(leave)(
                 self.mission_id, grant.public_id, grant.session_id, now
@@ -302,6 +310,14 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
             await self._broadcast([change], now)
         finally:
             await self._discard_groups(grant)
+
+    async def _behind(self, user) -> bool:
+        """Whether the account is behind on the Terms; a failed check counts as not (release)."""
+        try:
+            return await database_sync_to_async(needs_terms)(user)
+        except Exception:
+            logger.exception("Checking a closed live phone's Terms failed")
+            return False
 
     async def _discard_groups(self, grant):
         await self.channel_layer.group_discard(mission_group(self.mission_id), self.channel_name)
