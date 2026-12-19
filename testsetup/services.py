@@ -1,5 +1,6 @@
 """What the test-setup endpoints do (design: docs/superpowers/specs, staging-test-setup)."""
 
+import secrets
 import time
 import uuid
 from datetime import date, timedelta
@@ -8,7 +9,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from accounts.models import User
+from accounts.codes import _hash
+from accounts.lifecycle import purge
+from accounts.models import EmailCode, User
 from accounts.terms import current_versions, needs_terms, record_agreement
 from core.models import LegalDocument
 from live import hooks as live_hooks
@@ -125,3 +128,44 @@ def publish_next(kinds: list[str]) -> dict[str, date]:
             document.publish()
             versions[kind] = version
     return versions
+
+
+def purge_account(email: str) -> None:
+    """Delete the account with this email completely, whatever its state (as the admin's
+    Delete now does). Nothing to do if there is none."""
+    user = User.objects.filter(email=email).first()
+    if user is not None:
+        purge(user)
+
+
+def fresh_account(email: str, password: str, *, confirmed: bool, callsign: str) -> User:
+    """A brand-new account for this email (any old one purged first): the password given,
+    confirmed or not, and agreed to the current Terms and Privacy Policy."""
+    purge_account(email)
+    user = User.objects.create_user(
+        email,
+        password,
+        email_confirmed_at=timezone.now() if confirmed else None,
+        preferred_callsign=callsign,
+    )
+    record_agreement(user, *current_versions())
+    return user
+
+
+def swap_code(user: User, purpose: str) -> str | None:
+    """Give the user's newest unused code for `purpose` a new value and return it (None if
+    there is none). Only the hash changes: no new row, so expiry, attempts and the send
+    limits stay as the app's request left them. The emailed code stops working."""
+    with transaction.atomic():
+        record = (
+            EmailCode.objects.select_for_update()
+            .filter(user=user, purpose=purpose, used_at__isnull=True)
+            .order_by("-created_at")
+            .first()
+        )
+        if record is None:
+            return None
+        code = f"{secrets.randbelow(10**6):06d}"
+        record.code_hash = _hash(user, purpose, code)
+        record.save(update_fields=["code_hash"])
+    return code

@@ -6,7 +6,13 @@ from rest_framework.test import APIClient
 from config.test_setup import parse_accounts, validate
 from missions.tests.conftest import client_for, make_user
 
-NAMES = ["test-setup-missions", "test-setup-reset", "test-setup-legal"]
+NAMES = [
+    "test-setup-missions",
+    "test-setup-reset",
+    "test-setup-legal",
+    "test-setup-accounts",
+    "test-setup-email-code",
+]
 
 
 def test_parse_accounts_ignores_case_and_spaces():

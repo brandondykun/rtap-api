@@ -2,6 +2,8 @@
 
 Design: docs/superpowers/specs/2026-12-17-staging-test-setup-design.md"""
 
+import time
+
 from django.conf import settings
 from django.http import Http404
 from drf_spectacular.utils import extend_schema
@@ -10,13 +12,27 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from missions.models import Mission
+from accounts.models import User
+from live.store import LiveUnavailable, get_store
+from missions.models import Mission, MissionMember
 from missions.serializers import MissionSharingSerializer
 from missions.sharing import sharing_status
 from subscriptions import entitlements
 
-from .serializers import CreateMissionSerializer, PublishLegalSerializer
-from .services import create_mission, publish_next, reset_user
+from .serializers import (
+    CreateMissionSerializer,
+    EmailCodeSerializer,
+    FreshAccountSerializer,
+    PublishLegalSerializer,
+)
+from .services import (
+    create_mission,
+    fresh_account,
+    publish_next,
+    purge_account,
+    reset_user,
+    swap_code,
+)
 
 
 class TestSetupView(APIView):
@@ -35,6 +51,14 @@ class TestSetupView(APIView):
         super().check_permissions(request)
         if request.user.email.lower() not in settings.TEST_SETUP_ACCOUNTS:
             raise Http404
+
+
+def target_email(caller, email: str) -> str:
+    """The other test account a call names: listed, and not the caller's own; else 404."""
+    email = email.strip().lower()
+    if email not in settings.TEST_SETUP_ACCOUNTS or email == caller.email.lower():
+        raise Http404
+    return email
 
 
 @extend_schema(exclude=True)
@@ -78,3 +102,64 @@ class LegalView(TestSetupView):
         versions = publish_next(params.validated_data["kinds"])
         body = {kind: version.isoformat() for kind, version in versions.items()}
         return Response(body, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(exclude=True)
+class AccountsView(TestSetupView):
+    """A throwaway test account: made fresh (POST) or purged (DELETE ?email=)."""
+
+    def post(self, request):
+        params = FreshAccountSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        email = target_email(request.user, params.validated_data["email"])
+        user = fresh_account(
+            email,
+            params.validated_data["password"],
+            confirmed=params.validated_data["confirmed"],
+            callsign=params.validated_data["callsign"],
+        )
+        return Response({"public_id": user.public_id}, status=status.HTTP_201_CREATED)
+
+    def delete(self, request):
+        email = request.query_params.get("email")
+        if not email:
+            return Response({"email": ["This field is required."]}, status=400)
+        purge_account(target_email(request.user, email))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(exclude=True)
+class EmailCodeView(TestSetupView):
+    """Stands in for reading a test account's inbox: the code the app just asked for, swapped
+    for one this answers with."""
+
+    def post(self, request):
+        params = EmailCodeSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        email = target_email(request.user, params.validated_data["email"])
+        user = User.objects.filter(email=email).first()
+        code = swap_code(user, params.validated_data["purpose"]) if user else None
+        if code is None:
+            raise Http404
+        return Response({"code": code})
+
+
+@extend_schema(exclude=True)
+class PositionsView(TestSetupView):
+    """Who the live store shows on a mission right now (the rule the live connection uses),
+    for a caller who is an active member: what a flow checks to see a position went."""
+
+    def get(self, request, mission_id):
+        if not MissionMember.objects.filter(
+            mission_id=mission_id, user=request.user, state=MissionMember.State.ACTIVE
+        ).exists():
+            raise Http404
+        try:
+            shown = get_store().snapshot(str(mission_id), int(time.time() * 1000))
+        except LiveUnavailable:
+            return Response(status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        body = [
+            {"public_id": s.public_id, "source": s.position.source, "at": s.position.at}
+            for s in sorted(shown, key=lambda s: s.public_id)
+        ]
+        return Response(body)
