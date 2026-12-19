@@ -12,7 +12,8 @@ from testsetup.services import publish_next
 
 URL = "test-setup-email-code"
 ON = override_settings(
-    TEST_SETUP_ENABLED=True, TEST_SETUP_ACCOUNTS=frozenset({"t1@x.dev", "t4@x.dev"})
+    TEST_SETUP_ENABLED=True, TEST_SETUP_ACCOUNTS=frozenset({"t1@x.dev", "t2@x.dev", "t4@x.dev"}),
+    TEST_SETUP_THROWAWAY=frozenset({"t4@x.dev"}),
 )
 CONFIRM = "confirm_email"
 RESET = "reset_password"
@@ -133,3 +134,13 @@ def test_works_while_caller_behind(caller, t4):
     issue_code(t4, CONFIRM)
     publish_next(["terms"])
     assert swap(caller).status_code == 200
+
+
+@pytest.mark.django_db
+@ON
+def test_listed_account_not_throwaway_404(caller):
+    """Only the throwaway accounts' codes are swapped: users 1-3 keep the codes they were emailed."""
+    t2 = make_user("t2@x.dev")
+    old = issue_code(t2, RESET)
+    assert swap(caller, RESET, email="t2@x.dev").status_code == 404
+    verify_code(t2, RESET, old)

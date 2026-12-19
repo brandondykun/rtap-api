@@ -11,7 +11,8 @@ from testsetup.services import publish_next
 
 URL = "test-setup-accounts"
 ON = override_settings(
-    TEST_SETUP_ENABLED=True, TEST_SETUP_ACCOUNTS=frozenset({"t1@x.dev", "t4@x.dev"})
+    TEST_SETUP_ENABLED=True, TEST_SETUP_ACCOUNTS=frozenset({"t1@x.dev", "t2@x.dev", "t4@x.dev"}),
+    TEST_SETUP_THROWAWAY=frozenset({"t4@x.dev"}),
 )
 PASSWORD = "Pw-12345678!"
 
@@ -132,3 +133,20 @@ def test_works_while_caller_behind(caller):
     publish_next(["terms"])
     assert post(caller, {"email": "t4@x.dev", "password": PASSWORD}).status_code == 201
     assert delete(caller, "t4@x.dev").status_code == 204
+
+
+@pytest.mark.django_db
+@ON
+def test_fresh_refuses_listed_account_not_throwaway(caller):
+    """Users 1-3 are long-lived: a flow's typo must not wipe one."""
+    kept = make_user("t2@x.dev")
+    assert post(caller, {"email": "t2@x.dev", "password": PASSWORD}).status_code == 404
+    assert User.objects.filter(pk=kept.pk).exists()
+
+
+@pytest.mark.django_db
+@ON
+def test_purge_refuses_listed_account_not_throwaway(caller):
+    kept = make_user("t2@x.dev")
+    assert delete(caller, "t2@x.dev").status_code == 404
+    assert User.objects.filter(pk=kept.pk).exists()

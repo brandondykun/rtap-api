@@ -77,6 +77,10 @@ services:
       - key: TEST_SETUP_ACCOUNTS
         type: SECRET
         scope: RUN_TIME
+      # The throwaway ones among them (users 4 and 5), which accounts/ may purge and email-code/ swap codes for.
+      - key: TEST_SETUP_THROWAWAY
+        type: SECRET
+        scope: RUN_TIME
       # RevenueCat: the webhook's Authorization header value, and a secret API key (sk_...).
       - key: REVENUECAT_WEBHOOK_AUTH
         type: SECRET

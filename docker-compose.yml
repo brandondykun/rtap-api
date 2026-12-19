@@ -36,6 +36,7 @@ services:
       # Staging only (Maestro test-setup endpoints); off locally.
       TEST_SETUP_ENABLED: "false"
       TEST_SETUP_ACCOUNTS: ""
+      TEST_SETUP_THROWAWAY: ""
       # Off locally unless set in the shell; try events with manage.py replay_store_event instead.
       REVENUECAT_WEBHOOK_AUTH: ${REVENUECAT_WEBHOOK_AUTH:-}
       REVENUECAT_API_KEY: ${REVENUECAT_API_KEY:-}
