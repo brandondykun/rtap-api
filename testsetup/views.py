@@ -54,7 +54,7 @@ class TestSetupView(APIView):
 
 
 def target_email(caller, email: str) -> str:
-    """The throwaway test account a call names (TEST_SETUP_THROWAWAY), not the caller's own; else 404."""
+    """The throwaway account a call names (in TEST_SETUP_THROWAWAY), not the caller's; else 404."""
     email = email.strip().lower()
     if email not in settings.TEST_SETUP_THROWAWAY or email == caller.email.lower():
         raise Http404

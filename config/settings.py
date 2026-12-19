@@ -476,7 +476,7 @@ check_admin_path(DJANGO_ADMIN_PATH, SENTRY_ENVIRONMENT)
 # Staging only: see docs/superpowers/specs/2026-12-17-staging-test-setup-design.md
 TEST_SETUP_ENABLED = env_bool("TEST_SETUP_ENABLED", False)
 TEST_SETUP_ACCOUNTS = parse_accounts(os.environ.get("TEST_SETUP_ACCOUNTS", ""))
-# The accounts test-setup/accounts/ may make and purge and email-code/ may swap codes for (users 4 and 5),
-# so a flow can never wipe a long-lived test account.
+# The accounts test-setup/accounts/ may make and purge and email-code/ may swap codes for
+# (users 4 and 5), so a flow can never wipe a long-lived test account.
 TEST_SETUP_THROWAWAY = parse_accounts(os.environ.get("TEST_SETUP_THROWAWAY", ""))
 validate(TEST_SETUP_ENABLED, TEST_SETUP_ACCOUNTS, SENTRY_ENVIRONMENT)

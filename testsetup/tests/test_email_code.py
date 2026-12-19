@@ -139,7 +139,7 @@ def test_works_while_caller_behind(caller, t4):
 @pytest.mark.django_db
 @ON
 def test_listed_account_not_throwaway_404(caller):
-    """Only the throwaway accounts' codes are swapped: users 1-3 keep the codes they were emailed."""
+    """Only the throwaway accounts' codes are swapped: users 1-3 keep the codes they got."""
     t2 = make_user("t2@x.dev")
     old = issue_code(t2, RESET)
     assert swap(caller, RESET, email="t2@x.dev").status_code == 404
