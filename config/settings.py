@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import dj_database_url
+from django.templatetags.static import static
 from django.urls import reverse_lazy
 
 from config.security import check_admin_path
@@ -273,6 +274,22 @@ UNFOLD = {
     "SITE_TITLE": "RTAP admin",
     "SITE_HEADER": "RTAP",
     "SITE_SYMBOL": "map",
+    # The app's icon beside RTAP at the top left, and as the browser tab's icon
+    # (core/static/core/brand/, made from map/assets/images/icon.png).
+    "SITE_ICON": lambda request: static("core/brand/icon-76.png"),
+    "SITE_FAVICONS": [
+        {
+            "rel": "icon",
+            "sizes": "32x32",
+            "type": "image/png",
+            "href": lambda request: static("core/brand/favicon-32.png"),
+        },
+        {
+            "rel": "apple-touch-icon",
+            "sizes": "180x180",
+            "href": lambda request: static("core/brand/apple-touch-icon.png"),
+        },
+    ],
     "SITE_URL": "/api/docs/",
     "DASHBOARD_CALLBACK": "accounts.admin_dashboard.dashboard_callback",
     "SHOW_VIEW_ON_SITE": False,
