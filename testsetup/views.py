@@ -193,7 +193,14 @@ class LimitsView(TestSetupView):
 
 @extend_schema(exclude=True)
 class AgreementsView(TestSetupView):
-    """How many times the caller agreed to the current Terms version."""
+    """How many times the caller (or, with ?email=, a throwaway account) agreed to the current
+    Terms version."""
 
     def get(self, request):
-        return Response({"count": agreements_to_current(request.user)})
+        email = request.query_params.get("email")
+        user = request.user
+        if email:
+            user = User.objects.filter(email=target_email(request.user, email)).first()
+            if user is None:
+                raise Http404
+        return Response({"count": agreements_to_current(user)})
