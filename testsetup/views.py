@@ -16,21 +16,25 @@ from accounts.models import User
 from live.store import LiveUnavailable, get_store
 from missions.models import Mission, MissionMember
 from missions.serializers import MissionSharingSerializer
-from missions.sharing import sharing_status
+from missions.sharing import host_cover_changed, sharing_status
 from subscriptions import entitlements
 
 from .serializers import (
     CreateMissionSerializer,
     EmailCodeSerializer,
     FreshAccountSerializer,
+    LimitsSerializer,
     PublishLegalSerializer,
 )
 from .services import (
+    agreements_to_current,
     create_mission,
+    end_passes_in_use,
     fresh_account,
     publish_next,
     purge_account,
     reset_user,
+    set_max_hosted_missions,
     swap_code,
 )
 
@@ -117,6 +121,7 @@ class AccountsView(TestSetupView):
             params.validated_data["password"],
             confirmed=params.validated_data["confirmed"],
             callsign=params.validated_data["callsign"],
+            agreed=params.validated_data["agreed"],
         )
         return Response({"public_id": user.public_id}, status=status.HTTP_201_CREATED)
 
@@ -163,3 +168,32 @@ class PositionsView(TestSetupView):
             for s in sorted(shown, key=lambda s: s.public_id)
         ]
         return Response(body)
+
+
+@extend_schema(exclude=True)
+class PassesEndView(TestSetupView):
+    """The caller's test Op Passes in use run out now, as if their hours were up."""
+
+    def post(self, request):
+        end_passes_in_use(request.user)
+        host_cover_changed(request.user.pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(exclude=True)
+class LimitsView(TestSetupView):
+    """The site-wide hosted-missions limit; reset/ puts it back."""
+
+    def patch(self, request):
+        params = LimitsSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        set_max_hosted_missions(params.validated_data["max_hosted_missions"])
+        return Response(params.validated_data)
+
+
+@extend_schema(exclude=True)
+class AgreementsView(TestSetupView):
+    """How many times the caller agreed to the current Terms version."""
+
+    def get(self, request):
+        return Response({"count": agreements_to_current(request.user)})

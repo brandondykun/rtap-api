@@ -11,9 +11,9 @@ from django.utils import timezone
 
 from accounts.codes import _hash
 from accounts.lifecycle import purge
-from accounts.models import EmailCode, User
+from accounts.models import EmailCode, TermsAcceptance, User
 from accounts.terms import current_versions, needs_terms, record_agreement
-from core.models import LegalDocument
+from core.models import DEFAULT_MAX_HOSTED_MISSIONS, LegalDocument, SiteSettings
 from live import hooks as live_hooks
 from missions import events
 from missions.field_times import apply_fields
@@ -113,6 +113,9 @@ def reset_user(user: User) -> None:
         if needs_terms(user):
             record_agreement(user, *current_versions())
 
+        # The site-wide hosted-missions limit a flow may have lowered (test-setup/limits/).
+        set_max_hosted_missions(DEFAULT_MAX_HOSTED_MISSIONS)
+
 
 def publish_next(kinds: list[str]) -> dict[str, date]:
     """Publish a copy of each kind's current document with a later version (today, or the day
@@ -138,9 +141,12 @@ def purge_account(email: str) -> None:
         purge(user)
 
 
-def fresh_account(email: str, password: str, *, confirmed: bool, callsign: str) -> User:
+def fresh_account(
+    email: str, password: str, *, confirmed: bool, callsign: str, agreed: bool = True
+) -> User:
     """A brand-new account for this email (any old one purged first): the password given,
-    confirmed or not, and agreed to the current Terms and Privacy Policy."""
+    confirmed or not, and agreed to the current Terms and Privacy Policy unless `agreed` is
+    False (as an account made in the admin is)."""
     purge_account(email)
     user = User.objects.create_user(
         email,
@@ -148,7 +154,8 @@ def fresh_account(email: str, password: str, *, confirmed: bool, callsign: str) 
         email_confirmed_at=timezone.now() if confirmed else None,
         preferred_callsign=callsign,
     )
-    record_agreement(user, *current_versions())
+    if agreed:
+        record_agreement(user, *current_versions())
     return user
 
 
@@ -169,3 +176,31 @@ def swap_code(user: User, purpose: str) -> str | None:
         record.code_hash = _hash(user, purpose, code)
         record.save(update_fields=["code_hash"])
     return code
+
+
+def set_max_hosted_missions(limit: int) -> None:
+    """The site-wide hosted-missions limit (SiteSettings), for a flow that tries reaching it."""
+    site = SiteSettings.objects.filter(pk=1).first() or SiteSettings(pk=1)
+    if site.max_hosted_missions != limit:
+        site.max_hosted_missions = limit
+        site.save()
+
+
+def end_passes_in_use(user: User) -> None:
+    """The user's test Op Passes in use end now, as if their hours ran out; unused ones stay."""
+    now = timezone.now()
+    Subscription.objects.filter(
+        user=user,
+        kind=Subscription.Kind.OP_PASS,
+        source=Subscription.Source.DEV,
+        mission__isnull=False,
+        expires_at__gt=now,
+    ).update(expires_at=now)
+
+
+def agreements_to_current(user: User) -> int:
+    """How many times the user agreed to the current Terms version."""
+    versions = current_versions()
+    if versions is None:
+        return 0
+    return TermsAcceptance.objects.filter(user=user, terms=versions[0]).count()

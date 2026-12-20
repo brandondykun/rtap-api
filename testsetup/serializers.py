@@ -26,8 +26,13 @@ class FreshAccountSerializer(serializers.Serializer):
     password = serializers.CharField(min_length=8)
     confirmed = serializers.BooleanField(default=True)
     callsign = serializers.CharField(max_length=16, default="MAESTRO 4")
+    agreed = serializers.BooleanField(default=True)
 
 
 class EmailCodeSerializer(serializers.Serializer):
     email = serializers.EmailField()
     purpose = serializers.ChoiceField(choices=EmailCode.Purpose.choices)
+
+
+class LimitsSerializer(serializers.Serializer):
+    max_hosted_missions = serializers.IntegerField(min_value=1)

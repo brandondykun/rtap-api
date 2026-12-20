@@ -12,6 +12,9 @@ NAMES = [
     "test-setup-legal",
     "test-setup-accounts",
     "test-setup-email-code",
+    "test-setup-passes-end",
+    "test-setup-limits",
+    "test-setup-agreements",
 ]
 
 

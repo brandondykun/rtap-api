@@ -56,6 +56,14 @@ def test_fresh_unconfirmed(caller):
 
 @pytest.mark.django_db
 @ON
+def test_fresh_without_the_terms(caller):
+    res = post(caller, {"email": "t4@x.dev", "password": PASSWORD, "agreed": False})
+    assert res.status_code == 201
+    assert needs_terms(User.objects.get(email="t4@x.dev"))
+
+
+@pytest.mark.django_db
+@ON
 def test_fresh_replaces_existing(caller):
     old = make_user("t4@x.dev")
     mission = make_mission(old)

@@ -210,6 +210,21 @@ def test_dev_sweep_removes_now(lapsed):
     assert theirs.deleted_at is None
 
 
+@override_settings(SUBSCRIPTION_TEST_GRANTS=True)
+def test_dev_sweep_with_grace_stamps_and_removes_nothing(lapsed):
+    mission = ended_mission(lapsed)
+    res = client_for(lapsed).post("/api/v1/missions/dev/sweep/?grace_days=30")
+    assert res.status_code == 204
+    mission.refresh_from_db()
+    assert mission.deleted_at is None
+    assert mission.uncovered_since is not None
+
+
+@override_settings(SUBSCRIPTION_TEST_GRANTS=True)
+def test_dev_sweep_refuses_a_bad_grace(lapsed):
+    assert client_for(lapsed).post("/api/v1/missions/dev/sweep/?grace_days=x").status_code == 400
+
+
 def test_sweep_command(lapsed):
     ended_mission(lapsed)
     out = StringIO()

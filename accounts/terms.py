@@ -31,6 +31,8 @@ ALLOWED_WHILE_BEHIND: set[tuple[str, str | None]] = {
     ("test-setup-accounts", None),
     ("test-setup-email-code", None),
     ("test-setup-positions", "GET"),
+    ("test-setup-agreements", "GET"),
+    ("test-setup-limits", None),
 }
 
 

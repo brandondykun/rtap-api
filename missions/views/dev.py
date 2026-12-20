@@ -84,5 +84,8 @@ class DevSweepView(DevOnlyView):
         responses={204: None, **error_responses(401, 403, 404)},
     )
     def post(self, request):
-        sweep_uncovered(user=request.user, grace_days=0)
+        grace = request.query_params.get("grace_days", "0")
+        if not grace.isdigit():
+            return Response({"grace_days": ["A whole number of days."]}, status=400)
+        sweep_uncovered(user=request.user, grace_days=int(grace))
         return Response(status=status.HTTP_204_NO_CONTENT)
