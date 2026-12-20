@@ -221,8 +221,12 @@ def test_dev_sweep_with_grace_stamps_and_removes_nothing(lapsed):
 
 
 @override_settings(SUBSCRIPTION_TEST_GRANTS=True)
-def test_dev_sweep_refuses_a_bad_grace(lapsed):
-    assert client_for(lapsed).post("/api/v1/missions/dev/sweep/?grace_days=x").status_code == 400
+@pytest.mark.parametrize("grace", ["x", "\u00b2", "-1", "99999999"])
+def test_dev_sweep_refuses_a_bad_grace(lapsed, grace):
+    assert (
+        client_for(lapsed).post(f"/api/v1/missions/dev/sweep/?grace_days={grace}").status_code
+        == 400
+    )
 
 
 def test_sweep_command(lapsed):

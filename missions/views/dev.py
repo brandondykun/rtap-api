@@ -85,7 +85,7 @@ class DevSweepView(DevOnlyView):
     )
     def post(self, request):
         grace = request.query_params.get("grace_days", "0")
-        if not grace.isdigit():
-            return Response({"grace_days": ["A whole number of days."]}, status=400)
+        if not (grace.isascii() and grace.isdecimal() and int(grace) <= 3650):
+            return Response({"grace_days": ["A whole number of days, 0 to 3650."]}, status=400)
         sweep_uncovered(user=request.user, grace_days=int(grace))
         return Response(status=status.HTTP_204_NO_CONTENT)

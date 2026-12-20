@@ -57,3 +57,12 @@ def test_with_seconds_the_pass_runs_out_that_far_ahead():
     in_use.refresh_from_db()
     left = (in_use.expires_at - timezone.now()).total_seconds()
     assert 15 < left <= 20
+
+
+@pytest.mark.django_db
+@ON
+@pytest.mark.parametrize("seconds", [True, -1, 3601, "5"])
+def test_refuses_seconds_that_are_not_a_small_whole_number(seconds):
+    me = make_user("t1@x.dev")
+    res = client_for(me).post(reverse(URL), {"seconds": seconds}, format="json")
+    assert res.status_code == 400

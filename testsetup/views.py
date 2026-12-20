@@ -176,7 +176,7 @@ class PassesEndView(TestSetupView):
 
     def post(self, request):
         seconds = request.data.get("seconds", 0) if isinstance(request.data, dict) else 0
-        if not isinstance(seconds, int) or not 0 <= seconds <= 3600:
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= 3600:
             return Response({"seconds": ["0 to 3600."]}, status=status.HTTP_400_BAD_REQUEST)
         end_passes_in_use(request.user, seconds)
         host_cover_changed(request.user.pk)
