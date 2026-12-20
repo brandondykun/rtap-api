@@ -45,3 +45,15 @@ def test_ends_the_callers_passes_in_use_now_and_leaves_unused_ones():
     assert unused.expires_at is None
     assert theirs.expires_at > timezone.now()
     changed.assert_called_once_with(me.pk)
+
+
+@pytest.mark.django_db
+@ON
+def test_with_seconds_the_pass_runs_out_that_far_ahead():
+    me = make_user("t1@x.dev")
+    in_use = test_pass(me, mission=make_mission(me))
+    res = client_for(me).post(reverse(URL), {"seconds": 20}, format="json")
+    assert res.status_code == 204
+    in_use.refresh_from_db()
+    left = (in_use.expires_at - timezone.now()).total_seconds()
+    assert 15 < left <= 20

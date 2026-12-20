@@ -186,8 +186,10 @@ def set_max_hosted_missions(limit: int) -> None:
         site.save()
 
 
-def end_passes_in_use(user: User) -> None:
-    """The user's test Op Passes in use end now, as if their hours ran out; unused ones stay."""
+def end_passes_in_use(user: User, seconds: int = 0) -> None:
+    """The user's test Op Passes in use end `seconds` from now (now by default), as if their
+    hours ran out then; unused ones stay. A few seconds ahead lets the mission stop at the
+    pass's own end, as a pass running out does."""
     now = timezone.now()
     Subscription.objects.filter(
         user=user,
@@ -195,7 +197,7 @@ def end_passes_in_use(user: User) -> None:
         source=Subscription.Source.DEV,
         mission__isnull=False,
         expires_at__gt=now,
-    ).update(expires_at=now)
+    ).update(expires_at=now + timedelta(seconds=seconds))
 
 
 def agreements_to_current(user: User) -> int:
