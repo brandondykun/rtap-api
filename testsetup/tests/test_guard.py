@@ -15,6 +15,7 @@ NAMES = [
     "test-setup-passes-end",
     "test-setup-limits",
     "test-setup-agreements",
+    "test-setup-quiet-request",
 ]
 
 

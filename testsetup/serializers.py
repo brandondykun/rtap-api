@@ -36,3 +36,7 @@ class EmailCodeSerializer(serializers.Serializer):
 
 class LimitsSerializer(serializers.Serializer):
     max_hosted_missions = serializers.IntegerField(min_value=1)
+
+
+class QuietRequestSerializer(serializers.Serializer):
+    mission_id = serializers.UUIDField()

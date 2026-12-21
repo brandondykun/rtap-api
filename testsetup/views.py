@@ -25,6 +25,7 @@ from .serializers import (
     FreshAccountSerializer,
     LimitsSerializer,
     PublishLegalSerializer,
+    QuietRequestSerializer,
 )
 from .services import (
     agreements_to_current,
@@ -33,6 +34,7 @@ from .services import (
     fresh_account,
     publish_next,
     purge_account,
+    quiet_join_request,
     reset_user,
     set_max_hosted_missions,
     swap_code,
@@ -207,3 +209,20 @@ class AgreementsView(TestSetupView):
             if user is None:
                 raise Http404
         return Response({"count": agreements_to_current(user)})
+
+
+@extend_schema(exclude=True)
+class QuietRequestView(TestSetupView):
+    """The caller asks to join `mission_id` without moving anyone's inbox stamp: only a fetch of
+    the lists (pull to refresh on Team) shows it."""
+
+    def post(self, request):
+        params = QuietRequestSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        try:
+            made = quiet_join_request(request.user, params.validated_data["mission_id"])
+        except ValueError as e:
+            return Response({"code": str(e)}, status=status.HTTP_409_CONFLICT)
+        if made is None:
+            raise Http404
+        return Response({"id": str(made.pk)}, status=status.HTTP_201_CREATED)

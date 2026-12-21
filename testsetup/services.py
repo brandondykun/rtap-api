@@ -206,3 +206,21 @@ def agreements_to_current(user: User) -> int:
     if versions is None:
         return 0
     return TermsAcceptance.objects.filter(user=user, terms=versions[0]).count()
+
+
+def quiet_join_request(user: User, mission_id) -> MissionJoinRequest | None:
+    """`user` asks to join the mission without telling anyone: made with bulk_create, which sends
+    no post_save, so no inbox stamp moves and only a fetch of the lists (Android's pull to
+    refresh on Team) shows it. None when the mission doesn't exist; ValueError when `user` is
+    already in it or has asked."""
+    mission = Mission.objects.filter(pk=mission_id, deleted_at__isnull=True).first()
+    if mission is None:
+        return None
+    if MissionMember.objects.filter(mission=mission, user=user).exists():
+        raise ValueError("already_member")
+    if MissionJoinRequest.objects.filter(mission=mission, user=user).exists():
+        raise ValueError("already_asked")
+    (made,) = MissionJoinRequest.objects.bulk_create(
+        [MissionJoinRequest(mission=mission, user=user)]
+    )
+    return made

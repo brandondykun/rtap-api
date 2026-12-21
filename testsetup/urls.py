@@ -9,6 +9,7 @@ from .views import (
     MissionsView,
     PassesEndView,
     PositionsView,
+    QuietRequestView,
     ResetView,
 )
 
@@ -21,6 +22,7 @@ urlpatterns = [
     path("test-setup/passes/end/", PassesEndView.as_view(), name="test-setup-passes-end"),
     path("test-setup/limits/", LimitsView.as_view(), name="test-setup-limits"),
     path("test-setup/agreements/", AgreementsView.as_view(), name="test-setup-agreements"),
+    path("test-setup/quiet-request/", QuietRequestView.as_view(), name="test-setup-quiet-request"),
     path(
         "test-setup/missions/<uuid:mission_id>/positions/",
         PositionsView.as_view(),

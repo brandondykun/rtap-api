@@ -1,9 +1,12 @@
 from datetime import date
 
+import jwt
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from accounts import keys
 from accounts.models import User
 from accounts.sessions import start_session
 from accounts.terms import current_versions, record_agreement
@@ -98,3 +101,34 @@ def test_nothing_published_is_cached_until_a_first_publish(user, db, django_asse
     assert current_versions() is None  # Privacy still missing
     privacy = publish(LegalDocument.Kind.PRIVACY, date(2026, 12, 1))
     assert current_versions() == (terms, privacy)
+
+
+@override_settings(POWERSYNC_URL="https://sync.example.com")
+def test_a_sync_pass_given_before_a_new_version_lasts_its_five_minutes(user, db):
+    # Release checks: Sync pass and live connection while behind. The sync service checks the
+    # pass, not this server, so one given while the account was up to date stays good until it
+    # expires; only a new one is refused.
+    record_agreement(user, *current_versions())
+    client = client_for(user)
+    given = client.post(reverse("sync-token"))
+    assert given.status_code == 200
+    publish(LegalDocument.Kind.TERMS, date(2026, 12, 1))
+    claims = jwt.decode(
+        given.json()["token"],
+        keys.signing_key()[1].public_key(),
+        algorithms=["RS256"],
+        audience="rtap-sync",
+    )
+    assert claims["exp"] - claims["iat"] == 300
+    assert claims["exp"] > timezone.now().timestamp()
+    assert set(claims) == {
+        "sub",
+        "typ",
+        "iat",
+        "exp",
+        "iss",
+        "aud",
+    }  # nothing about the Terms in it
+    assert is_terms_needed(client.post(reverse("sync-token")))
+    record_agreement(user, *current_versions())
+    assert client.post(reverse("sync-token")).status_code == 200
